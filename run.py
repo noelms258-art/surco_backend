@@ -15,4 +15,4 @@ for rule in app.url_map.iter_rules():
 print("===============================", flush=True)
 
 if __name__ == "__main__":
-    app.run(host="192.168.100.146", port=5000, debug=True)
+    app.run(host="192.168.1.144", port=5000, debug=True)

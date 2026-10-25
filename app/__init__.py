@@ -13,6 +13,7 @@ from app.routes.reportes import reportes_eco_bp
 from app.routes.activos import activos_bp
 from app.routes.auth import auth_bp
 from app.routes.ingresos import ingresos_bp
+from app.routes.cultivos import cultivos_bp
 
 from app.config import Config
 
@@ -35,5 +36,6 @@ def create_app():
     app.register_blueprint(activos_bp)
     app.register_blueprint(auth_bp)
     app.register_blueprint(ingresos_bp)
+    app.register_blueprint(cultivos_bp)
 
     return app
