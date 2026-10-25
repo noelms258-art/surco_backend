@@ -201,16 +201,10 @@ def insert_plan_abonado_service(data):
             nutrs_manual = plan_mes.get("nutrientes", {}) or {}
 
             nutrientes_vacios = all(
-                nutrs.get(k) in (None, "", 0)
+                nutrs_manual.get(k) in (None, "", 0)
                 for k in [
-                    "fosforo",
-                    "nitrogeno",
-                    "potasio",
-                    "calcio",
-                    "hierro",
-                    "zinc",
-                    "manganeso",
-                    "cobre",
+                    "fosforo", "nitrogeno", "potasio", "calcio",
+                    "hierro", "zinc", "manganeso", "cobre"
                 ]
             )
 
