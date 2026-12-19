@@ -47,7 +47,6 @@ def get_ingresos_totales_service(cod_cliente, anio_inicio=None):
         cursor.close()
         conn.close()
 
-
 def get_gastos_totales_service(cod_cliente, anio_inicio=None):
     conn = get_db_connection()
     cursor = conn.cursor()
