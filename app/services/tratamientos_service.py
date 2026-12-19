@@ -7,7 +7,8 @@ from app.db import get_db_connection
 # Una opción por compra para mantener el precio que utilizan los informes.
 _COMPRAS = """
     SELECT gp.cod_gasto_prod, gp.cod_producto, gp.fec_compra, p.nom_producto,
-           p.ud_med_p, m.cod_ud_med
+           p.ud_med_p, m.cod_ud_med,
+           gp.unidades_prod - COALESCE(gp.uds_consumido, 0) AS disponible
     FROM gastos_productos gp JOIN productos p USING (cod_producto)
     LEFT JOIN LATERAL (
         SELECT min(cod_ud_med) AS cod_ud_med FROM medidas
@@ -41,12 +42,16 @@ def opciones_fito(campo, cliente):
     with get_db_connection() as conn:
         cur = conn.cursor()
         rows = _cultivos(cur, campo, cliente)
-        cur.execute(_COMPRAS + " ORDER BY p.nom_producto, gp.fec_compra DESC", (cliente,))
+        cur.execute(_COMPRAS + """
+            AND gp.unidades_prod > COALESCE(gp.uds_consumido, 0)
+            ORDER BY p.nom_producto, gp.fec_compra DESC
+        """, (cliente,))
         return {
             "cultivos": [{"codFruta": r["cod_fruta"], "nombre": " · ".join(
                 filter(None, [r["nom_fruta"], r["variedad"]]))} for r in rows if r["cod_fruta"] is not None],
             "compras": [{"codGasto": r["cod_gasto_prod"], "codProd": r["cod_producto"],
                          "nomProd": r["nom_producto"], "unidad": r["ud_med_p"],
+                         "disponible": str(r["disponible"]),
                          "fecha": r["fec_compra"].isoformat() if r["fec_compra"] else ""}
                         for r in cur.fetchall()]
         }
@@ -114,13 +119,27 @@ def _guardar_fito(cur, t, campo, cliente, frutas):
     notas = t.get("observaciones") or ""
     if not isinstance(notas, str):
         raise ValueError("Observaciones incorrectas")
+    cantidad = _positivo(t.get("cantTrat"))
+    if cantidad != cantidad.quantize(Decimal("0.0001")):
+        raise ValueError("La cantidad admite hasta cuatro decimales")
+
+    # PostgreSQL vuelve a comprobar el saldo si otra transacción modifica la compra.
+    cur.execute("""
+        UPDATE gastos_productos
+        SET uds_consumido = COALESCE(uds_consumido, 0) + %s
+        WHERE cod_gasto_prod = %s AND cod_cliente = %s AND cod_producto = %s
+          AND unidades_prod - COALESCE(uds_consumido, 0) >= %s
+    """, (cantidad, compra, cliente, producto["cod_producto"], cantidad))
+    if cur.rowcount != 1:
+        raise ValueError(f"Existencias insuficientes para {producto['nom_producto']} (compra #{compra})")
+
     cur.execute("""
         INSERT INTO tratamientos
             (cod_gasto, cod_producto, cant_trata, cod_campo, fec_trata, cod_cliente,
              fec_fin_trata, cod_problema, cod_justificacion, cod_eficacia, aplicacion_manual,
              cod_activo, cod_ud_med, nombre_comercial, observaciones)
         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING cod_trata
-    """, (compra, producto["cod_producto"], _positivo(t.get("cantTrat")), campo, inicio, cliente,
+    """, (compra, producto["cod_producto"], cantidad, campo, inicio, cliente,
           fin, problema, motivo, eficacia, manual, activo, producto["cod_ud_med"],
           producto["nom_producto"], notas.strip() or None))
     codigo = cur.fetchone()["cod_trata"]

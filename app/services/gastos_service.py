@@ -33,7 +33,7 @@ def insert_gastos_agricolas(data, cod_cliente):
                     int(gasto.get("txtUnd")) * float(gasto.get("txtImp")) ,
                     None,
                     gasto.get("fechaGast"),
-                    None
+                    0
                 )
             )
 

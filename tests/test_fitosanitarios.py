@@ -13,6 +13,7 @@ class TratamientosTest(unittest.TestCase):
         db.start()
         self.addCleanup(db.stop)
         self.cur = self.conn.cursor.return_value
+        self.cur.rowcount = 1
         self.cur.fetchall.return_value = [{"cod_fruta": 9}, {"cod_fruta": 10}]
         self.compra = {"cod_producto": 4, "nom_producto": "Prueba", "cod_ud_med": 7}
         self.t = dict(codGasto=8, codProd=4, codProblema=1, codTipoProblema=2,
@@ -50,6 +51,28 @@ class TratamientosTest(unittest.TestCase):
             with self.subTest(cambio=cambio), self.assertRaises(ValueError):
                 servicio.insert_tratamientos_service([dict(self.t, **cambio)], 12, 3)
         self.cur.executemany.assert_not_called()
+
+    def test_saldo_insuficiente_en_segundo_tratamiento(self):
+        self.cur.fetchone.side_effect = [self.compra, 1, {"cod_trata": 80}, self.compra, 1]
+        consumos = []
+
+        def ejecutar(sql, params):
+            if "UPDATE gastos_productos" in sql:
+                consumos.append(params)
+                self.cur.rowcount = int(len(consumos) == 1)
+
+        self.cur.execute.side_effect = ejecutar
+        with self.assertRaisesRegex(ValueError, "Existencias insuficientes"):
+            servicio.insert_tratamientos_service([self.t, self.t], 12, 3)
+        self.assertEqual(consumos, [(Decimal("0.75"), 8, 3, 4, Decimal("0.75"))] * 2)
+        self.cur.executemany.assert_called_once()
+        self.assertIs(self.conn.__exit__.call_args.args[0], ValueError)
+
+    def test_no_redondea_consumos(self):
+        self.cur.fetchone.side_effect = [self.compra, 1]
+        with self.assertRaisesRegex(ValueError, "cuatro decimales"):
+            servicio.insert_tratamientos_service([dict(self.t, cantTrat="0.00001")], 12, 3)
+        self.assertFalse(any("UPDATE gastos_productos" in c.args[0] for c in self.cur.execute.call_args_list))
 
     def test_campo_ajeno(self):
         self.cur.fetchall.return_value = []

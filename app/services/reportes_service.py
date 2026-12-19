@@ -1,18 +1,15 @@
 from app.db import get_db_connection
-from datetime import date, datetime
+from datetime import date
 
 from app.utils.utils import obtener_cierre_anual
 
 
 
-def get_ingresos_totales_service(cod_cliente, anio_inicio=None):
+def get_ingresos_totales_service(cod_cliente, anio_inicio):
     conn = get_db_connection()
     cursor = conn.cursor()
 
     try:
-        if anio_inicio is None:
-            anio_inicio = datetime.now().year
-
         ingreso_total = 0.0
 
         cursor.execute(
@@ -47,14 +44,11 @@ def get_ingresos_totales_service(cod_cliente, anio_inicio=None):
         cursor.close()
         conn.close()
 
-def get_gastos_totales_service(cod_cliente, anio_inicio=None):
+def get_gastos_totales_service(cod_cliente, anio_inicio):
     conn = get_db_connection()
     cursor = conn.cursor()
 
     try:
-        if anio_inicio is None:
-            anio_inicio = datetime.now().year
-
         gastos_totales = 0.0
 
         cursor.execute(
@@ -80,14 +74,11 @@ def get_gastos_totales_service(cod_cliente, anio_inicio=None):
         cursor.close()
         conn.close()
 
-def get_grafica_culotivo_services(cod_cliente, anio_inicio=None):
+def get_grafica_culotivo_services(cod_cliente, anio_inicio):
     conn = get_db_connection()
     cursor = conn.cursor()
 
     try:
-        if anio_inicio is None:
-            anio_inicio = datetime.now().year
-
         resultado = {}
         cultivos_campo = {}
 
@@ -200,16 +191,13 @@ def get_grafica_culotivo_services(cod_cliente, anio_inicio=None):
         cursor.close()
         conn.close()
 
-def get_grafica_campos_servicio(cod_cliente, anio_inicio=None):
+def get_grafica_campos_servicio(cod_cliente, anio_inicio):
     conn = get_db_connection()
     cursor = conn.cursor()
 
     resultado = {}
 
     try:
-        if anio_inicio is None:
-            anio_inicio = datetime.now().year
-
         cursor.execute(
             """
             SELECT cod_campo, nom_campo, superficie FROM explotaciones WHERE cod_cliente = %s
@@ -264,14 +252,13 @@ def get_grafica_campos_servicio(cod_cliente, anio_inicio=None):
         cursor.close()
         conn.close()
 
-def get_desglose_gastos_campo_servicio(cod_cliente, cod_campo, anio_inicio=None):
+def get_desglose_gastos_campo_servicio(cod_cliente, cod_campo, anio_inicio):
     conn = get_db_connection()
     cursor = conn.cursor()
 
     resultado = {}
 
-    anio_inicio = 2025
-    fecha_inicio, fecha_fin = obtener_periodo_campana_campo(cursor, cod_cliente, cod_campo, 2025)
+    fecha_inicio, fecha_fin = obtener_periodo_campana_campo(cursor, cod_cliente, cod_campo, anio_inicio)
     paramsTar = (cod_cliente, cod_campo, fecha_inicio, fecha_fin)
 
     cursor.execute(
@@ -363,7 +350,7 @@ def get_desglose_gastos_campo_servicio(cod_cliente, cod_campo, anio_inicio=None)
 
     return resultado
 
-def get_desglose_gastos_cultivo_servicio(cod_cliente, cod_fruta):
+def get_desglose_gastos_cultivo_servicio(cod_cliente, cod_fruta, anio_inicio):
     conn = get_db_connection()
     cursor = conn.cursor()
 
@@ -401,7 +388,7 @@ def get_desglose_gastos_cultivo_servicio(cod_cliente, cod_fruta):
 
         porcentaje = num_arboles / total_arboles
 
-        desglose = get_desglose_gastos_campo_servicio(cod_cliente, cod_campo)
+        desglose = get_desglose_gastos_campo_servicio(cod_cliente, cod_campo, anio_inicio)
 
         gastos_campo = desglose[cod_campo]
 
