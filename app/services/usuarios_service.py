@@ -59,3 +59,30 @@ def get_empleados_by_user(cod_cliente):
         ]
     finally:
         conn.close()
+
+def get_campo_service(cod_campo):
+    conn = get_db_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+                SELECT e.cod_campo, e.nom_campo, e.superficie, e.mes_cierre, e.alquilado, e.coste_alq, e.ultimo_cierre,
+                COALESCE(JSON_AGG(JSON_BUILD_OBJECT('codFruta', c.cod_fruta, 'variedad', c.variedad, 'numArboles', ec.num_arboles, 'nomFruta', c.nom_fruta))
+                FILTER(WHERE c.cod_fruta IS NOT NULL), '[]'::json) AS frutas
+                FROM explotaciones e LEFT JOIN explotaciones_cultivos ec ON ec.cod_campo = e.cod_campo
+                LEFT JOIN cultivo c ON c.cod_fruta = ec.cod_fruta WHERE e.cod_campo = %s 
+                GROUP BY e.cod_campo, e.nom_campo, e.superficie, e.mes_cierre, e.alquilado, e.coste_alq, e.ultimo_cierre
+            """, (cod_campo,),
+        )
+        resultado = cursor.fetchone()
+
+        if not resultado:
+            return None
+        
+        return {"codCampo": resultado["cod_campo"], "nomCampo": resultado["nom_campo"], "superficie": resultado["superficie"], "mesCierre": resultado["mes_cierre"],
+                "alquilado": resultado["alquilado"], "costeAlq": resultado["coste_alq"], "ultimoCierre": resultado["ultimo_cierre"], "frutas": resultado["frutas"]}
+    finally:
+        conn.close()
+
+def get_activos_service(cod_cliente):
+    return None

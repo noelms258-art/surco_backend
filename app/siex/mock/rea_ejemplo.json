@@ -1,0 +1,89 @@
+{
+    "EXPLOTACION": [
+        {
+            "codigoSIEX": null,
+            "coauExplotacion": "10",
+            "codigoREA": "ES100000000001",
+            "cacheSIGPAC": 2026,
+            "datosExplotacion": {
+                "datosGeneralesExplotacion": {
+                    "fechaRegistro": "15/03/2022",
+                    "jovenAgricultor": false,
+                    "inicioActividadAgraria": false,
+                    "autocontrol": true,
+                    "ventaDirecta": false,
+                    "ocioAutoconsumo": false,
+                    "SRID": 25830
+                }
+            },
+            "titular": [
+                {
+                    "idTitular": "12345678Z",
+                    "identificadorExtranjero": false,
+                    "datosGeneralesTitular": {
+                        "nombre": "Francisco",
+                        "primerApellido": "Garcia",
+                        "segundoApellido": "Lopez",
+                        "provincia": "46",
+                        "municipio": "213",
+                        "direccion": "Direccion de prueba",
+                        "codigoPostal": "46100",
+                        "pais": "ESP"
+                    }
+                }
+            ],
+            "DGC": [
+                {
+                    "provincia": "46",
+                    "municipio": "213",
+                    "agregado": "000",
+                    "zona": "00",
+                    "poligono": "005",
+                    "parcela": "00120",
+                    "recinto": "00001",
+                    "codigoDGC": 10001,
+                    "datosGeneralesDGC": {
+                        "superficieDGC": 3.50,
+                        "pequeniaSup": false,
+                        "regimenTenencia": 1
+                    },
+                    "cultivos": [
+                        {
+                            "identificadorCultivo": 50001,
+                            "cultivo": 206,
+                            "variedad": 4,
+                            "fechaInicio": "15/03/2018",
+                            "sistemaExplotacion": "R",
+                            "numeroArboles": 300
+                        }
+                    ]
+                },
+                {
+                    "provincia": "46",
+                    "municipio": "213",
+                    "agregado": "000",
+                    "zona": "00",
+                    "poligono": "005",
+                    "parcela": "00121",
+                    "recinto": "00001",
+                    "codigoDGC": 10002,
+                    "datosGeneralesDGC": {
+                        "superficieDGC": 2.25,
+                        "pequeniaSup": false,
+                        "regimenTenencia": 1
+                    },
+                    "cultivos": [
+                        {
+                            "identificadorCultivo": 50002,
+                            "cultivo": 206,
+                            "variedad": 308,
+                            "fechaInicio": "20/04/2020",
+                            "sistemaExplotacion": "R",
+                            "numeroArboles": 375
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+}

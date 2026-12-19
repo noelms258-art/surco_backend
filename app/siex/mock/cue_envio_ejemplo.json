@@ -1,0 +1,38 @@
+{
+    "CUADERNO": [
+        {
+            "CAExplotacion": "10",
+            "IdTitular": "12345678Z",
+            "CodigoRea": "ES100000000001",
+            "UnidadGestora": "12345678Z",
+            "DatosExplotacion": {},
+            "ActividadesExplotacion": {
+                "Fertilizacion": [
+                    {
+                        "IdAjenaFerti": 1000,
+                        "Borrar": false,
+                        "FechaInicio": "09/12/2026",
+                        "FechaFin": "09/12/2026",
+                        "DeclaraBuenasPracticas": true,
+                        "MaterialFertilizante": {
+                            "Material": 23
+                        },
+                        "AplicacionMaterialFertilizante": {
+                            "NombreProducto": "Abono de prueba modificado",
+                            "TipoFertilizacion": 1,
+                            "MetodoFertilizacion": 1,
+                            "Dosis": 5.8,
+                            "Unidad": 3
+                        },
+                        "DGCs": [
+                            {
+                                "CodigoDGC": 10001,
+                                "Superficie": 1.50
+                            }
+                        ]
+                    }
+                ]
+            }
+        }
+    ]
+}

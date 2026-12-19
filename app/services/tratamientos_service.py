@@ -50,3 +50,58 @@ def insert_tratamientos_service(tratamientos, campo, cod_cliente):
         raise
     finally:
         conn.close()
+
+def get_problemas_service(cod_tipo_problema):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("""
+            select COD_PROBLEMA, NOM_PROBLEMA, NOM_CIENTIFICO from problemas WHERE  
+            cod_tipo_problema = %s AND activo = TRUE order by nom_problema ASC 
+        """,  (cod_tipo_problema,))
+        problemas = cursor.fetchall()
+        return [{
+            "codProblema": problema["cod_problema"],
+            "nomProblema": problema["nom_problema"],
+            "nomCientifico": problema["nom_cientifico"]
+        }
+        for problema in problemas]
+    finally:
+        conn.close()
+
+def get_tipo_problemas_service():
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("""
+            SELECT cod_tipo_problema,
+            nom_tipo_problema
+            FROM public.tipos_problemas
+            ORDER BY cod_tipo_problema ASC;       
+        """)
+        tipos_problemas = cursor.fetchall()
+        return [{
+            "codTipoProblema": problema["cod_tipo_problema"],
+            "nomTipoProblema": problema["nom_tipo_problema"]
+        }
+        for problema in tipos_problemas]
+    finally:
+        conn.close()
+
+def get_justificaciones_service():
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("""
+            SELECT cod_justificacion, nom_justificacion
+            FROM public.justificaciones
+            ORDER BY cod_justificacion      
+        """)
+        justificaciones = cursor.fetchall()
+        return [{
+            "codJustificacion": just["cod_justificacion"],
+            "nomJustificacion": just["nom_justificacion"]
+        }
+        for just in justificaciones]
+    finally:
+        conn.close()
