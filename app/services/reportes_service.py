@@ -5,6 +5,28 @@ from app.utils.utils import obtener_cierre_anual
 
 
 
+CATEGORIAS = ("salarios", "activos", "productos", "operativos", "administrativos")
+
+
+def total_campo(desglose):
+    return sum(desglose[k] for k in CATEGORIAS)
+
+
+def movimientos_generales(cursor, cliente, anio):
+    # Sin campo se usa el cierre de referencia o el ejercicio natural si no hay campos.
+    cursor.execute("SELECT mes_cierre FROM explotaciones WHERE cod_cliente=%s AND ultimo_cierre", (cliente,))
+    referencia = cursor.fetchone()
+    mes = int(referencia["mes_cierre"]) % 12 + 1 if referencia else 1
+    inicio, fin = date(anio, mes, 1), date(anio + 1, mes, 1)
+    cursor.execute("""
+        SELECT (SELECT COALESCE(SUM(total_neto), 0) FROM ingresos_clientes
+                WHERE cod_cliente=%s AND cod_campo IS NULL AND fec_ingreso >= %s AND fec_ingreso < %s) AS ingresos,
+               (SELECT COALESCE(SUM(imp_gasto), 0) FROM gastos_cliente
+                WHERE cod_cliente=%s AND cod_campo IS NULL AND fec_gasto >= %s AND fec_gasto < %s) AS gastos
+    """, (cliente, inicio, fin) * 2)
+    return cursor.fetchone()
+
+
 def get_ingresos_totales_service(cod_cliente, anio_inicio):
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -38,6 +60,7 @@ def get_ingresos_totales_service(cod_cliente, anio_inicio):
 
             ingreso_total += ingresos
 
+        ingreso_total += float(movimientos_generales(cursor, cod_cliente, anio_inicio)["ingresos"])
         return [{"ingresoTotal": ingreso_total}]
 
     finally:
@@ -66,8 +89,9 @@ def get_gastos_totales_service(cod_cliente, anio_inicio):
 
             gastos_campo = desglose[cod_campo]
 
-            gastos_totales += (gastos_campo["salarios"] + gastos_campo["activos"] + gastos_campo["productos"])
+            gastos_totales += total_campo(gastos_campo)
 
+        gastos_totales += float(movimientos_generales(cursor, cod_cliente, anio_inicio)["gastos"])
         return [{"gastosTotales": gastos_totales}]
 
     finally:
@@ -173,11 +197,7 @@ def get_grafica_culotivo_services(cod_cliente, anio_inicio):
 
             gastos_campo = desglose[cod_campo]
 
-            gastos = (
-                gastos_campo["salarios"]
-                + gastos_campo["activos"]
-                + gastos_campo["productos"]
-            )
+            gastos = total_campo(gastos_campo)
 
             for cultivo in cultivos:
                 cod_fruta = cultivo["codFruta"]
@@ -231,11 +251,7 @@ def get_grafica_campos_servicio(cod_cliente, anio_inicio):
 
             gastos_campo = desglose[cod_campo]
 
-            salarios = gastos_campo["salarios"]
-            activos = gastos_campo["activos"]
-            productos = gastos_campo["productos"]
-
-            gastos = salarios + activos + productos
+            gastos = total_campo(gastos_campo)
 
             resultado[cod_campo] = {
                 "codCampo": cod_campo,
@@ -264,7 +280,7 @@ def get_desglose_gastos_campo_servicio(cod_cliente, cod_campo, anio_inicio):
     cursor.execute(
         """
         SELECT COALESCE( SUM( (CAST(te.salario_anual AS REAL) / NULLIF(te.horario_mes, 0)) * ta.horas ), 0 ) AS gastos_ter
-        FROM Terceros te, Gastos_Tareas ta WHERE te.cod_cliente = ta.cod_cliente AND te.cod_cliente = %s AND ta.cod_campo = %s 
+        FROM Terceros te, Gastos_Tareas ta WHERE te.cod_cliente = ta.cod_cliente AND te.cod_tercero = ta.cod_tercero AND te.cod_cliente = %s AND ta.cod_campo = %s
         AND ta.fec_tarea >= %s AND ta.fec_tarea < %s
         """,
         paramsTar,
@@ -294,41 +310,45 @@ def get_desglose_gastos_campo_servicio(cod_cliente, cod_campo, anio_inicio):
 
         params_horas.extend((cod, inicio, fin))
 
-        filtro_horas = (
-            " OR ".join(condiciones)
-            if condiciones else "FALSE"
-        )
+    filtro_horas = (
+        " OR ".join(condiciones)
+        if condiciones else "FALSE"
+    )
 
-        paramsActivos = (
-            *params_horas,
-            cod_cliente,
-            fecha_inicio,
-            fecha_fin,
-            cod_campo
-        )
+    paramsActivos = (
+        *params_horas,
+        cod_cliente,
+        fecha_inicio,
+        fecha_fin,
+        cod_campo
+    )
 
-        cursor.execute(
-            f"""
-                SELECT COALESCE(SUM((CAST(a.coste AS REAL) / NULLIF(a.vida_util, 0)) * (CAST(ta.horas AS REAL) /
-                NULLIF((SELECT SUM(gt.horas) FROM Gastos_Tareas gt WHERE gt.cod_activo = ta.cod_activo AND gt.cod_cliente = ta.cod_cliente
-                AND ({filtro_horas})), 0))), 0) AS gasto_activo FROM activos_clientes a, Gastos_Tareas ta WHERE a.cod_cliente = ta.cod_cliente
-                AND a.cod_activo = ta.cod_activo AND a.cod_cliente = %s AND ta.fec_tarea >= %s AND ta.fec_tarea < %s AND ta.cod_campo = %s
-            """,
-            paramsActivos,
-        )
+    cursor.execute(
+        f"""
+            SELECT COALESCE(SUM((CAST(a.coste AS REAL) / NULLIF(a.vida_util, 0)) * (CAST(ta.horas AS REAL) /
+            NULLIF((SELECT SUM(gt.horas) FROM Gastos_Tareas gt WHERE gt.cod_activo = ta.cod_activo AND gt.cod_cliente = ta.cod_cliente
+            AND ({filtro_horas})), 0))), 0) AS gasto_activo FROM activos_clientes a, Gastos_Tareas ta WHERE a.cod_cliente = ta.cod_cliente
+            AND a.cod_activo = ta.cod_activo AND a.cod_cliente = %s AND ta.fec_tarea >= %s AND ta.fec_tarea < %s AND ta.cod_campo = %s
+        """,
+        paramsActivos,
+    )
 
     row_activos = cursor.fetchone()
     activos = float(row_activos["gasto_activo"] or 0) if row_activos else 0.0
 
     paramsProd = (cod_cliente, cod_campo, fecha_inicio, fecha_fin)
 
-    print("CAMPO:", cod_campo)
-    print("FECHA INICIO:", fecha_inicio)
-    print("FECHA FIN:", fecha_fin)
+    cursor.execute("""
+        SELECT COALESCE(SUM(gc.imp_gasto) FILTER (WHERE g.tip_gasto='OPERATIVOS'), 0) AS operativos,
+               COALESCE(SUM(gc.imp_gasto) FILTER (WHERE g.tip_gasto='ADMINISTRATIVOS'), 0) AS administrativos
+        FROM gastos_cliente gc JOIN gastos g USING (cod_tip_gasto)
+        WHERE gc.cod_cliente=%s AND gc.cod_campo=%s AND gc.fec_gasto >= %s AND gc.fec_gasto < %s
+    """, paramsProd)
+    directos = cursor.fetchone()
 
     cursor.execute(
         """
-        SELECT t.cod_campo, COALESCE(SUM(t.cant_trata * gp.imp_ud_prod)) AS gasto_productos FROM tratamientos t JOIN gastos_productos gp
+        SELECT t.cod_campo, COALESCE(SUM(t.cant_trata * gp.imp_ud_prod), 0) AS gasto_productos FROM tratamientos t JOIN gastos_productos gp
         ON gp.cod_gasto_prod = t.cod_gasto WHERE t.cod_cliente = %s AND t.cod_campo = %s 
         AND t.fec_trata >= %s AND t.fec_trata < %s GROUP BY t.cod_campo
         """,
@@ -343,6 +363,8 @@ def get_desglose_gastos_campo_servicio(cod_cliente, cod_campo, anio_inicio):
         "salarios": salarios,
         "activos": activos,
         "productos": productos,
+        "operativos": float(directos["operativos"]),
+        "administrativos": float(directos["administrativos"]),
     }
 
     cursor.close()
@@ -356,9 +378,7 @@ def get_desglose_gastos_cultivo_servicio(cod_cliente, cod_fruta, anio_inicio):
 
     resultado = {
         "codFruta": cod_fruta,
-        "salarios": 0.0,
-        "activos": 0.0,
-        "productos": 0.0
+        **dict.fromkeys(CATEGORIAS, 0.0)
     }
 
     try:
@@ -392,9 +412,8 @@ def get_desglose_gastos_cultivo_servicio(cod_cliente, cod_fruta, anio_inicio):
 
         gastos_campo = desglose[cod_campo]
 
-        resultado["salarios"] += (gastos_campo["salarios"] * porcentaje)
-        resultado["activos"] += (gastos_campo["activos"] * porcentaje)
-        resultado["productos"] += (gastos_campo["productos"] * porcentaje)
+        for categoria in CATEGORIAS:
+            resultado[categoria] += gastos_campo[categoria] * porcentaje
 
     return resultado
 

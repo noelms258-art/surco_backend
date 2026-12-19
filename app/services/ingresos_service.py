@@ -1,3 +1,5 @@
+from app.services.importes import positivo
+from decimal import Decimal
 from app.db import get_db_connection
 
 def get_tipo_ingresos():
@@ -34,28 +36,35 @@ def insert_ingresos_service(data, cod_cliente):
         params = []
         for ingreso in ingresos:
             if ingreso.get("codTipIngreso") is None:
-                raise ValueError("Cada compra debe llevar un activo")
+                raise ValueError("Falta el tipo de ingreso")
 
-            tip_cobro = ingreso.get("tipCobro") or ""
-
-            kg_ingreso = None
-            imp_ingreso = None
-            total_bruto = None
-            cod_campo = None
-
-            if "C" in tip_cobro:
+            cursor.execute("SELECT forma_ingreso, iva FROM ingresos WHERE cod_tip_ingreso=%s",
+                           (ingreso["codTipIngreso"],))
+            tipo = cursor.fetchone()
+            if not tipo:
+                raise ValueError("Tipo de ingreso desconocido")
+            forma = tipo["forma_ingreso"] or ""
+            cod_campo = cod_fruta = kg_ingreso = imp_ingreso = None
+            if "C" in forma:
                 cod_campo = ingreso.get("codCampo")
+                cod_fruta = ingreso.get("codFruta")
+                cursor.execute("""
+                    SELECT 1 FROM explotaciones e JOIN explotaciones_cultivos ec USING (cod_campo)
+                    WHERE e.cod_cliente=%s AND e.cod_campo=%s AND ec.cod_fruta=%s
+                """, (cod_cliente, cod_campo, cod_fruta))
+                if not cursor.fetchone():
+                    raise ValueError("Seleccione un cultivo del campo indicado")
 
-            if "K" in tip_cobro:
-                kg_ingreso = float(str(ingreso.get("txtKgs") or 0).replace(",", "."))
-                imp_ingreso = float(str(ingreso.get("txtImpKgs") or 0).replace(",", "."))
+            if "H" in forma:
+                total_bruto = positivo(ingreso.get("txtHoras")) * positivo(ingreso.get("txtImpHoras"))
+            elif "K" in forma and "I" not in forma:
+                kg_ingreso = positivo(ingreso.get("txtKgs"))
+                imp_ingreso = positivo(ingreso.get("txtImpKgs"))
                 total_bruto = kg_ingreso * imp_ingreso
-            elif "H" in tip_cobro:
-                total_bruto = float(str(ingreso.get("txtHoras") or 0).replace(",", ".")) * float(str(ingreso.get("txtImpHoras") or 0).replace(",", "."))
-            elif "I" in tip_cobro:
-                total_bruto = float(str(ingreso.get("txtImporte") or 0).replace(",", "."))
+            else:
+                total_bruto = positivo(ingreso.get("txtImporte"))
 
-            imp_iva = total_bruto * (float(str(ingreso.get("iva") or 0).replace(",", ".")) / 100)
+            imp_iva = total_bruto * Decimal(str(tipo["iva"] or 0).replace(",", ".")) / 100
             total_neto = total_bruto - imp_iva
             
             params.append(
@@ -69,7 +78,7 @@ def insert_ingresos_service(data, cod_cliente):
                     total_neto,
                     ingreso.get("fecIngreso"),
                     None,
-                    None,
+                    cod_fruta,
                     cod_cliente
                 )
             )

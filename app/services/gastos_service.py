@@ -1,3 +1,4 @@
+from app.services.importes import positivo, validar_campo
 from app.db import get_db_connection
 
 
@@ -22,20 +23,10 @@ def insert_gastos_agricolas(data, cod_cliente):
             if gasto.get("codProd") is None:
                 raise ValueError("Cada gasto debe tener un producto")
 
-            print("FECHA RECIBIDA:", gasto.get("fechaGast"))
-
-            params.append(
-                (
-                    gasto.get("codProd"),
-                    cod_cliente,
-                    int(gasto.get("txtUnd")),
-                    float(gasto.get("txtImp")),
-                    int(gasto.get("txtUnd")) * float(gasto.get("txtImp")) ,
-                    None,
-                    gasto.get("fechaGast"),
-                    0
-                )
-            )
+            unidades = positivo(gasto.get("txtUnd"))
+            precio = positivo(gasto.get("txtImp"))
+            params.append((gasto["codProd"], cod_cliente, unidades, precio,
+                           unidades * precio, None, gasto["fechaGast"], 0))
 
         cursor.executemany(sql, params)
         conn.commit()
@@ -115,32 +106,20 @@ def insert_gasto(data, cod_cliente):
             if gasto.get("codTipGasto") is None:
                 raise ValueError("Cada gasto debe tener un gasto")
 
-            if data.get("cantidad") in (None, ""):
-                params.append(
-                    (
-                        gasto.get("codTipGasto"),
-                        cod_cliente,
-                        None,
-                        None,
-                        float(gasto.get("txtImp")),
-                        gasto.get("codCampo"),
-                        gasto.get("fechaGast"),
-                        None,
-                    ),
-                )
-            else:
-                params.append(
-                    (
-                        gasto.get("codTipGasto"),
-                        cod_cliente,
-                        int(gasto.get("txtUnd")),
-                        None,
-                        float(gasto.get("txtImp")),
-                        gasto.get("codCampo"),
-                        gasto.get("fechaGast"),
-                        None,
-                    )
-                )
+            campo = gasto.get("codCampo")
+            if campo is not None:
+                validar_campo(cursor, cod_cliente, campo)
+            cursor.execute("SELECT tip_gasto FROM gastos WHERE cod_tip_gasto=%s",
+                           (gasto["codTipGasto"],))
+            tipo = cursor.fetchone()
+            if not tipo:
+                raise ValueError("Tipo de gasto desconocido")
+            operativo = tipo["tip_gasto"].strip().upper() == "OPERATIVOS"
+            unidades = positivo(gasto.get("txtUnd")) if operativo else None
+            importe = positivo(gasto.get("txtImp")) * (unidades or 1)
+            params.append((gasto["codTipGasto"], cod_cliente, unidades, None,
+                           importe, campo, gasto["fechaGast"], None))
+
         cursor.executemany(sql, params)
         conn.commit()
 

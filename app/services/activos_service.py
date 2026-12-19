@@ -1,3 +1,4 @@
+from app.services.importes import positivo
 from app.db import get_db_connection
 
 
@@ -41,13 +42,15 @@ def insert_activos_servicio(data, cod_cliente):
             if activo.get("codTipActivo") is None:
                 raise ValueError("Cada compra debe llevar un activo")
 
+            if not str(activo.get("txtVidaUtil", "")).isdigit():
+                raise ValueError("Vida util incorrecta")
             params.append(
                 (
                     cod_cliente,
                     activo.get("nomActivo"),
                     activo.get("codTipActivo"),
-                    float(activo.get("txtImp")),
-                    int(activo.get("txtVidaUtil")),
+                    positivo(activo.get("txtImp")),
+                    int(positivo(activo.get("txtVidaUtil"))),
                     activo.get("fechaActivo"),
                 )
             )

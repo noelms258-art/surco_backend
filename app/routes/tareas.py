@@ -17,5 +17,8 @@ def get_tareas():
 def insert_tareas():
     cod_cliente = get_jwt_identity()
     data = request.get_json(silent=True) or {}
-    result = insert_tareas_service(data, cod_cliente)
+    try:
+        result = insert_tareas_service(data, cod_cliente)
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
     return jsonify(result)

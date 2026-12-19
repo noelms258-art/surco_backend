@@ -9,6 +9,8 @@ def get_campos_by_user(cod_cliente):
         cursor.execute(
             """
             SELECT t.COD_CAMPO, t.NOM_CAMPO, t.superficie, sum(ec.NUM_ARBOLES) as num_arboles, STRING_AGG(f.nom_fruta, ' - ' ORDER BY f.nom_fruta) AS nom_fruta,
+            JSON_AGG(JSON_BUILD_OBJECT('codFruta', f.cod_fruta, 'nomFruta', f.nom_fruta,
+                     'variedad', f.variedad) ORDER BY f.nom_fruta, f.variedad) AS frutas,
             CASE 
             WHEN EXISTS (
                 SELECT 1
@@ -28,7 +30,7 @@ def get_campos_by_user(cod_cliente):
 
         return [
             {"codCampo": row["cod_campo"], "nomCampo": row["nom_campo"], "tamaño": row["superficie"],
-            "numArboles": row["num_arboles"], "nomFruta": row["nom_fruta"], "tienePlan": row["tiene_plan"], "mesCierre": row["mes_cierre"]} for row in rows
+            "frutas": row["frutas"], "numArboles": row["num_arboles"], "nomFruta": row["nom_fruta"], "tienePlan": row["tiene_plan"], "mesCierre": row["mes_cierre"]} for row in rows
         ]
     finally:
         conn.close()
@@ -47,7 +49,7 @@ def get_empleados_by_user(cod_cliente):
                     FROM Usuarios us
                     WHERE t.COD_TERCERO = us.cod_cliente
                 ) AS NOM_CLIENTE
-            FROM Terceros t, Usuarios u WHERE u.cod_cliente = %s
+            FROM Terceros t WHERE t.cod_cliente = %s
             """,
             (cod_cliente,),
         )
