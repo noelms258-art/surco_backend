@@ -25,7 +25,9 @@ def get_empleados():
 @usuarios_bp.route("/usuario/<cod_campo>/campo", methods=["GET"])
 @jwt_required()
 def get_campo(cod_campo):
-    campo = get_campo_service(cod_campo)
+    campo = get_campo_service(cod_campo, get_jwt_identity())
+    if campo is None:
+        return jsonify(error="Campo no disponible"), 404
     return jsonify(campo)
 
 @usuarios_bp.route("/usuario/activos", methods=["GET"])

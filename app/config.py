@@ -1,9 +1,12 @@
+from datetime import timedelta
 import os
 from dotenv import load_dotenv
 
 load_dotenv()
 
 class Config:
+    JWT_ACCESS_TOKEN_EXPIRES = timedelta(minutes=30)
+    JWT_REFRESH_TOKEN_EXPIRES = timedelta(days=30)
 
     DATABASE_URL = os.getenv("DATABASE_URL")
 

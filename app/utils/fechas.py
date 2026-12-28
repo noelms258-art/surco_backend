@@ -9,3 +9,12 @@ def convertir_fecha(fecha):
     if not fecha:
         return None
     return datetime.strptime(fecha, "%d/%m/%Y").date()
+
+
+def fecha_movimiento(valor):
+    if not isinstance(valor, str):
+        raise ValueError("Indica la fecha del movimiento")
+    try:
+        return datetime.strptime(valor, "%Y-%m-%d").date()
+    except ValueError:
+        raise ValueError("Fecha de movimiento incorrecta") from None

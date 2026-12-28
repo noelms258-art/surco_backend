@@ -1,4 +1,60 @@
+# Variables de entorno y claves privadas
 .env
-BBDD.db
-BBDD.sqbpro
-Selects.sql
+.env.*
+!.env.example
+!.env.template
+*.key
+*.p12
+*.pfx
+*.pem
+
+# Python y entornos virtuales
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+env/
+*.egg-info/
+build/
+dist/
+
+# Pruebas y herramientas
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Datos locales y copias de seguridad
+instance/
+*.db
+*.sqlite
+*.sqlite3
+*.db-*
+*.sqlite-*
+*.sqlite3-*
+*.sqbpro
+*.dump
+*.backup
+*.sql
+*.log
+
+# Editor y sistema operativo
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Documentacion local
+docs/
+documentacion/
+*.md
+*.pdf
+*.doc
+*.docx
+*.xls
+*.xlsx
+*.ppt
+*.pptx

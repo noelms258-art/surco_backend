@@ -17,5 +17,5 @@ def get_plan_abonado():
 @jwt_required()
 def insert_plan_abonado():
     data = request.get_json(silent=True) or {}
-    result = insert_plan_abonado_service(data)
-    return jsonify(result)
+    result, status = insert_plan_abonado_service(data)
+    return jsonify(result), status

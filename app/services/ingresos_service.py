@@ -1,3 +1,4 @@
+from app.utils.fechas import fecha_movimiento
 from app.services.importes import positivo
 from decimal import Decimal
 from app.db import get_db_connection
@@ -76,7 +77,7 @@ def insert_ingresos_service(data, cod_cliente):
                     total_bruto,
                     imp_iva,
                     total_neto,
-                    ingreso.get("fecIngreso"),
+                    fecha_movimiento(ingreso.get("fecIngreso")),
                     None,
                     cod_fruta,
                     cod_cliente

@@ -1,3 +1,4 @@
+from app.utils.fechas import fecha_movimiento
 from app.services.importes import positivo, validar_campo
 from app.db import get_db_connection
 
@@ -26,7 +27,7 @@ def insert_gastos_agricolas(data, cod_cliente):
             unidades = positivo(gasto.get("txtUnd"))
             precio = positivo(gasto.get("txtImp"))
             params.append((gasto["codProd"], cod_cliente, unidades, precio,
-                           unidades * precio, None, gasto["fechaGast"], 0))
+                           unidades * precio, None, fecha_movimiento(gasto.get("fechaGast")), 0))
 
         cursor.executemany(sql, params)
         conn.commit()
@@ -118,7 +119,7 @@ def insert_gasto(data, cod_cliente):
             unidades = positivo(gasto.get("txtUnd")) if operativo else None
             importe = positivo(gasto.get("txtImp")) * (unidades or 1)
             params.append((gasto["codTipGasto"], cod_cliente, unidades, None,
-                           importe, campo, gasto["fechaGast"], None))
+                           importe, campo, fecha_movimiento(gasto.get("fechaGast")), None))
 
         cursor.executemany(sql, params)
         conn.commit()

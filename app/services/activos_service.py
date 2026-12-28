@@ -1,3 +1,4 @@
+from app.utils.fechas import fecha_movimiento
 from app.services.importes import positivo
 from app.db import get_db_connection
 
@@ -51,7 +52,7 @@ def insert_activos_servicio(data, cod_cliente):
                     activo.get("codTipActivo"),
                     positivo(activo.get("txtImp")),
                     int(positivo(activo.get("txtVidaUtil"))),
-                    activo.get("fechaActivo"),
+                    fecha_movimiento(activo.get("fechaActivo")),
                 )
             )
 

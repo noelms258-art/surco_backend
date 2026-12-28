@@ -1,430 +1,227 @@
+from collections import defaultdict
+from decimal import Decimal
 from app.db import get_db_connection
-from datetime import date
+from datetime import date, timedelta
 
-from app.utils.utils import obtener_cierre_anual
+from app.utils.utils import obtener_cierre_anual, periodo_campana, ejercicios_vigentes
 
 
 
-CATEGORIAS = ("salarios", "activos", "productos", "operativos", "administrativos")
+CATEGORIAS = ("salarios", "activos", "productos", "operativos", "administrativos", "iva")
 
 
 def total_campo(desglose):
     return sum(desglose[k] for k in CATEGORIAS)
 
 
-def movimientos_generales(cursor, cliente, anio):
-    # Sin campo se usa el cierre de referencia o el ejercicio natural si no hay campos.
-    cursor.execute("SELECT mes_cierre FROM explotaciones WHERE cod_cliente=%s AND ultimo_cierre", (cliente,))
-    referencia = cursor.fetchone()
-    mes = int(referencia["mes_cierre"]) % 12 + 1 if referencia else 1
-    inicio, fin = date(anio, mes, 1), date(anio + 1, mes, 1)
+def campana_actual(cliente):
+    with get_db_connection() as conn, conn.cursor() as cursor:
+        cierre = obtener_cierre_anual(cursor, cliente)
+    return ejercicios_vigentes(cierre, date.today())[1]
+
+
+SIN_CAMPO = "sin_campo"
+
+
+def _fecha(valor):
+    return date.fromisoformat(str(valor)[:10]) if valor else None
+
+
+def _mes(fecha):
+    return fecha.year * 12 + fecha.month - 1
+
+
+def _numero(valor):
+    return Decimal(str(valor or 0))
+
+
+def _hoy():
+    return date.today()
+
+
+def _costes_mensuales(cursor, cliente, periodos, gastos, hoy):
+    """Distribuir por mes natural antes de filtrar las campañas de cada campo."""
+    inicio = min(i for i, _ in periodos.values())
+    fin = min(max(f for _, f in periodos.values()), hoy + timedelta(days=1))
+    horas = defaultdict(lambda: defaultdict(Decimal))
     cursor.execute("""
-        SELECT (SELECT COALESCE(SUM(total_neto), 0) FROM ingresos_clientes
-                WHERE cod_cliente=%s AND cod_campo IS NULL AND fec_ingreso >= %s AND fec_ingreso < %s) AS ingresos,
-               (SELECT COALESCE(SUM(imp_gasto), 0) FROM gastos_cliente
-                WHERE cod_cliente=%s AND cod_campo IS NULL AND fec_gasto >= %s AND fec_gasto < %s) AS gastos
-    """, (cliente, inicio, fin) * 2)
-    return cursor.fetchone()
-
-
-def get_ingresos_totales_service(cod_cliente, anio_inicio):
-    conn = get_db_connection()
-    cursor = conn.cursor()
-
-    try:
-        ingreso_total = 0.0
-
-        cursor.execute(
-            """
-                SELECT cod_campo FROM explotaciones WHERE cod_cliente = %s
-            """, (cod_cliente,)
-        )
-
-        campos = cursor.fetchall()
-
-        for campo in campos:
-            cod_campo = campo["cod_campo"]
-
-            fecha_inicio, fecha_fin = obtener_periodo_campana_campo(cursor, cod_cliente, cod_campo, anio_inicio)
-
-            cursor.execute(
-                """
-                    SELECT COALESCE(SUM(i.total_neto), 0) AS total_bruto FROM ingresos_clientes i WHERE i.cod_cliente = %s
-                    AND i.cod_campo = %s AND i.fec_ingreso >= %s AND i.fec_ingreso < %s
-                """, (cod_cliente, cod_campo, fecha_inicio, fecha_fin)
-            )
-
-            row = cursor.fetchone()
-
-            ingresos = float(row["total_bruto"] or 0) if row else 0.0
-
-            ingreso_total += ingresos
-
-        ingreso_total += float(movimientos_generales(cursor, cod_cliente, anio_inicio)["ingresos"])
-        return [{"ingresoTotal": ingreso_total}]
-
-    finally:
-        cursor.close()
-        conn.close()
-
-def get_gastos_totales_service(cod_cliente, anio_inicio):
-    conn = get_db_connection()
-    cursor = conn.cursor()
-
-    try:
-        gastos_totales = 0.0
-
-        cursor.execute(
-            """
-                SELECT cod_campo FROM explotaciones WHERE cod_cliente = %s
-            """, (cod_cliente,)
-        )
-
-        campos = cursor.fetchall()
-
-        for campo in campos:
-            cod_campo = campo["cod_campo"]
-
-            desglose = get_desglose_gastos_campo_servicio(cod_cliente, cod_campo, anio_inicio)
-
-            gastos_campo = desglose[cod_campo]
-
-            gastos_totales += total_campo(gastos_campo)
-
-        gastos_totales += float(movimientos_generales(cursor, cod_cliente, anio_inicio)["gastos"])
-        return [{"gastosTotales": gastos_totales}]
-
-    finally:
-        cursor.close()
-        conn.close()
-
-def get_grafica_culotivo_services(cod_cliente, anio_inicio):
-    conn = get_db_connection()
-    cursor = conn.cursor()
-
-    try:
-        resultado = {}
-        cultivos_campo = {}
-
-        cursor.execute(
-            """
-                SELECT cod_campo FROM explotaciones WHERE cod_cliente = %s
-            """, (cod_cliente,)
-        )
-
-        campos = cursor.fetchall()
-
-        cursor.execute(
-            """
-                SELECT ec.cod_campo, c.variedad, ec.cod_fruta, SUM(ec.num_arboles) AS num_arboles FROM explotaciones_cultivos ec
-                JOIN explotaciones e ON e.cod_campo = ec.cod_campo JOIN cultivo c ON ec.cod_fruta = c.cod_fruta
-                WHERE e.cod_cliente = %s GROUP BY ec.cod_campo, ec.cod_fruta, c.variedad
-            """,
-            (cod_cliente,)
-        )
-
-        for row in cursor.fetchall():
-            cod_campo = row["cod_campo"]
-            cod_fruta = row["cod_fruta"]
-            nom_fruta = row["variedad"]
-            num_arboles = row["num_arboles"] or 0
-
-            cultivos_campo.setdefault(cod_campo, []).append({
-                "codFruta": cod_fruta,
-                "numArboles": num_arboles
-            })
-
-            if cod_fruta not in resultado:
-                resultado[cod_fruta] = {
-                    "codFruta": cod_fruta,
-                    "nomFruta": nom_fruta,
-                    "KgIngreso": 0.0,
-                    "ingresos": 0.0,
-                    "gastos": 0.0
-                }
-
-        for campo in campos:
-            cod_campo = campo["cod_campo"]
-
-            fecha_inicio, fecha_fin = obtener_periodo_campana_campo(
-                cursor,
-                cod_cliente,
-                cod_campo,
-                anio_inicio
-            )
-
-            cursor.execute(
-                """
-                    SELECT i.cod_fruta, c.variedad, COALESCE(SUM(i.total_neto), 0) AS ingresos, COALESCE(SUM(i.kg_ingreso), 0) AS kg_ingreso
-                    FROM ingresos_clientes i LEFT JOIN cultivo c ON c.cod_fruta = i.cod_fruta WHERE i.cod_cliente = %s
-                    AND i.cod_campo = %s AND i.fec_ingreso >= %s AND i.fec_ingreso < %s GROUP BY i.cod_fruta, c.variedad
-                """, (cod_cliente, cod_campo, fecha_inicio, fecha_fin)
-            )
-
-            for row in cursor.fetchall():
-                cod_fruta = row["cod_fruta"]
-
-                if cod_fruta is None:
-                    continue
-
-                if cod_fruta not in resultado:
-                    resultado[cod_fruta] = {
-                        "codFruta": cod_fruta,
-                        "nomFruta": row["variedad"] or "",
-                        "KgIngreso": 0.0,
-                        "ingresos": 0.0,
-                        "gastos": 0.0
-                    }
-
-                resultado[cod_fruta]["ingresos"] += float(row["ingresos"] or 0)
-
-                resultado[cod_fruta]["KgIngreso"] += float(row["kg_ingreso"] or 0)
-
-            cultivos = cultivos_campo.get(cod_campo, [])
-
-            if not cultivos:
-                continue
-
-            total_arboles = sum(
-                float(cultivo["numArboles"] or 0)
-                for cultivo in cultivos
-            )
-
-            if total_arboles <= 0:
-                continue
-
-            desglose = get_desglose_gastos_campo_servicio(cod_cliente, cod_campo, anio_inicio)
-
-            gastos_campo = desglose[cod_campo]
-
-            gastos = total_campo(gastos_campo)
-
-            for cultivo in cultivos:
-                cod_fruta = cultivo["codFruta"]
-
-                porcentaje = (float(cultivo["numArboles"] or 0) / total_arboles)
-                resultado[cod_fruta]["gastos"] += (gastos * porcentaje)
-
-        return list(resultado.values())
-
-    finally:
-        cursor.close()
-        conn.close()
-
-def get_grafica_campos_servicio(cod_cliente, anio_inicio):
-    conn = get_db_connection()
-    cursor = conn.cursor()
-
-    resultado = {}
-
-    try:
-        cursor.execute(
-            """
-            SELECT cod_campo, nom_campo, superficie FROM explotaciones WHERE cod_cliente = %s
-            """, (cod_cliente,)
-        )
-
-        campos = cursor.fetchall()
-
-        for campo in campos:
-            cod_campo = campo["cod_campo"]
-            nom_campo = campo["nom_campo"] or ""
-            superficie = campo["superficie"] or 0
-
-            fecha_inicio, fecha_fin = obtener_periodo_campana_campo(cursor, cod_cliente, cod_campo, anio_inicio)
-
-            cursor.execute(
-                """
-                    SELECT COALESCE(SUM(i.total_neto), 0) AS total_ingresos, COALESCE(SUM(i.kg_ingreso), 0) AS kg_ingreso
-                    FROM ingresos_clientes i WHERE i.cod_cliente = %s AND i.cod_campo = %s AND i.fec_ingreso >= %s AND i.fec_ingreso < %s
-                """,
-                (cod_cliente, cod_campo, fecha_inicio, fecha_fin)
-            )
-
-            row_ingresos = cursor.fetchone()
-
-            ingresos = float(row_ingresos["total_ingresos"] or 0) if row_ingresos else 0.0
-
-            kg_ingreso = float(row_ingresos["kg_ingreso"] or 0) if row_ingresos else 0.0
-
-            desglose = get_desglose_gastos_campo_servicio(cod_cliente, cod_campo, anio_inicio)
-
-            gastos_campo = desglose[cod_campo]
-
-            gastos = total_campo(gastos_campo)
-
-            resultado[cod_campo] = {
-                "codCampo": cod_campo,
-                "nomCampo": nom_campo,
-                "superficie": superficie,
-                "kgIngreso": kg_ingreso,
-                "ingresos": ingresos,
-                "gastos": gastos
-            }
-
-        return resultado
-
-    finally:
-        cursor.close()
-        conn.close()
-
-def get_desglose_gastos_campo_servicio(cod_cliente, cod_campo, anio_inicio):
-    conn = get_db_connection()
-    cursor = conn.cursor()
-
-    resultado = {}
-
-    fecha_inicio, fecha_fin = obtener_periodo_campana_campo(cursor, cod_cliente, cod_campo, anio_inicio)
-    paramsTar = (cod_cliente, cod_campo, fecha_inicio, fecha_fin)
-
-    cursor.execute(
-        """
-        SELECT COALESCE( SUM( (CAST(te.salario_anual AS REAL) / NULLIF(te.horario_mes, 0)) * ta.horas ), 0 ) AS gastos_ter
-        FROM Terceros te, Gastos_Tareas ta WHERE te.cod_cliente = ta.cod_cliente AND te.cod_tercero = ta.cod_tercero AND te.cod_cliente = %s AND ta.cod_campo = %s
-        AND ta.fec_tarea >= %s AND ta.fec_tarea < %s
-        """,
-        paramsTar,
-    )
-
-    row_salarios = cursor.fetchone()
-    salarios = float(row_salarios["gastos_ter"] or 0) if row_salarios else 0.0
-
-    cursor.execute(
-            """
-                SELECT DISTINCT cod_campo FROM explotaciones WHERE cod_cliente = %s
-            """,
-            (cod_cliente,)
-        )
-
-    campos = cursor.fetchall()
-
-    condiciones = []
-    params_horas = []
-
-    for campo in campos:
-        cod = campo["cod_campo"]
-
-        inicio, fin = obtener_periodo_campana_campo(cursor, cod_cliente, cod, anio_inicio )
-
-        condiciones.append("(gt.cod_campo = %s  AND gt.fec_tarea >= %s  AND gt.fec_tarea < %s)")
-
-        params_horas.extend((cod, inicio, fin))
-
-    filtro_horas = (
-        " OR ".join(condiciones)
-        if condiciones else "FALSE"
-    )
-
-    paramsActivos = (
-        *params_horas,
-        cod_cliente,
-        fecha_inicio,
-        fecha_fin,
-        cod_campo
-    )
-
-    cursor.execute(
-        f"""
-            SELECT COALESCE(SUM((CAST(a.coste AS REAL) / NULLIF(a.vida_util, 0)) * (CAST(ta.horas AS REAL) /
-            NULLIF((SELECT SUM(gt.horas) FROM Gastos_Tareas gt WHERE gt.cod_activo = ta.cod_activo AND gt.cod_cliente = ta.cod_cliente
-            AND ({filtro_horas})), 0))), 0) AS gasto_activo FROM activos_clientes a, Gastos_Tareas ta WHERE a.cod_cliente = ta.cod_cliente
-            AND a.cod_activo = ta.cod_activo AND a.cod_cliente = %s AND ta.fec_tarea >= %s AND ta.fec_tarea < %s AND ta.cod_campo = %s
-        """,
-        paramsActivos,
-    )
-
-    row_activos = cursor.fetchone()
-    activos = float(row_activos["gasto_activo"] or 0) if row_activos else 0.0
-
-    paramsProd = (cod_cliente, cod_campo, fecha_inicio, fecha_fin)
-
-    cursor.execute("""
-        SELECT COALESCE(SUM(gc.imp_gasto) FILTER (WHERE g.tip_gasto='OPERATIVOS'), 0) AS operativos,
-               COALESCE(SUM(gc.imp_gasto) FILTER (WHERE g.tip_gasto='ADMINISTRATIVOS'), 0) AS administrativos
-        FROM gastos_cliente gc JOIN gastos g USING (cod_tip_gasto)
-        WHERE gc.cod_cliente=%s AND gc.cod_campo=%s AND gc.fec_gasto >= %s AND gc.fec_gasto < %s
-    """, paramsProd)
-    directos = cursor.fetchone()
-
-    cursor.execute(
-        """
-        SELECT t.cod_campo, COALESCE(SUM(t.cant_trata * gp.imp_ud_prod), 0) AS gasto_productos FROM tratamientos t JOIN gastos_productos gp
-        ON gp.cod_gasto_prod = t.cod_gasto WHERE t.cod_cliente = %s AND t.cod_campo = %s 
-        AND t.fec_trata >= %s AND t.fec_trata < %s GROUP BY t.cod_campo
-        """,
-        paramsProd,
-    )
-
-    row_productos = cursor.fetchone()
-    productos = float(row_productos["gasto_productos"] or 0) if row_productos else 0.0
-
-    resultado[cod_campo] = {
-        "codCampo": cod_campo,
-        "salarios": salarios,
-        "activos": activos,
-        "productos": productos,
-        "operativos": float(directos["operativos"]),
-        "administrativos": float(directos["administrativos"]),
-    }
-
-    cursor.close()
-    conn.close()
-
-    return resultado
-
-def get_desglose_gastos_cultivo_servicio(cod_cliente, cod_fruta, anio_inicio):
-    conn = get_db_connection()
-    cursor = conn.cursor()
-
-    resultado = {
-        "codFruta": cod_fruta,
-        **dict.fromkeys(CATEGORIAS, 0.0)
-    }
-
-    try:
-        cursor.execute(
-            """
-            SELECT ec.cod_campo, SUM(ec.num_arboles) AS num_arboles, (SELECT COALESCE(SUM(ec2.num_arboles), 0)
-            FROM explotaciones_cultivos ec2 WHERE ec2.cod_campo = ec.cod_campo) AS total_arboles
-            FROM explotaciones_cultivos ec JOIN explotaciones e ON e.cod_campo = ec.cod_campo
-            WHERE e.cod_cliente = %s AND ec.cod_fruta = %s GROUP BY ec.cod_campo
-            """, (cod_cliente, cod_fruta)
-        )
-
-        campos = cursor.fetchall()
-
-    finally:
-        cursor.close()
-        conn.close()
-
-    for campo in campos:
-        cod_campo = campo["cod_campo"]
-
-        num_arboles = float(campo["num_arboles"] or 0)
-        total_arboles = float(campo["total_arboles"] or 0)
-
-        if total_arboles <= 0:
+        SELECT cod_campo, cod_tercero, cod_activo, fec_tarea, horas
+        FROM gastos_tareas WHERE cod_cliente=%s AND fec_tarea >= %s AND fec_tarea < %s
+    """, (cliente, inicio, fin))
+    for tarea in cursor.fetchall():
+        campo = tarea["cod_campo"] if tarea["cod_campo"] is not None else SIN_CAMPO
+        if campo not in periodos or _numero(tarea["horas"]) <= 0:
             continue
+        for categoria, clave in (("salarios", "cod_tercero"), ("activos", "cod_activo")):
+            if tarea[clave] is not None:
+                horas[categoria, tarea[clave], _mes(_fecha(tarea["fec_tarea"]))][campo] += _numero(tarea["horas"])
 
-        porcentaje = num_arboles / total_arboles
+    def repartir(categoria, codigo, anual, alta, baja):
+        desde = max(_mes(inicio), alta if alta is not None else _mes(inicio))
+        hasta = min(_mes(fin) + 1, _mes(hoy) + 1, baja if baja is not None else _mes(hoy) + 1)
+        for mes in range(desde, hasta):
+            reparto = horas.get((categoria, codigo, mes)) or {SIN_CAMPO: Decimal(1)}
+            total = sum(reparto.values())
+            for campo, peso in reparto.items():
+                primero, limite = periodos[campo]
+                if _mes(primero) <= mes < _mes(limite):
+                    gastos[campo][categoria] += anual * peso / (12 * total)
 
-        desglose = get_desglose_gastos_campo_servicio(cod_cliente, cod_campo, anio_inicio)
+    cursor.execute("""SELECT cod_tercero, salario_anual, fecha_inicio, fecha_baja
+                      FROM terceros WHERE cod_cliente=%s AND salario_anual > 0""", (cliente,))
+    for empleado in cursor.fetchall():
+        alta, baja = _fecha(empleado["fecha_inicio"]), _fecha(empleado["fecha_baja"])
+        repartir("salarios", empleado["cod_tercero"], _numero(empleado["salario_anual"]),
+                 _mes(alta) if alta else None, _mes(baja) + 1 if baja else None)
 
-        gastos_campo = desglose[cod_campo]
+    cursor.execute("""SELECT cod_activo, coste, vida_util, fec_compra FROM activos_clientes
+                      WHERE cod_cliente=%s AND vida_util > 0 AND fec_compra IS NOT NULL""", (cliente,))
+    for activo in cursor.fetchall():
+        alta = _mes(_fecha(activo["fec_compra"]))
+        vida = _numero(activo["vida_util"])
+        repartir("activos", activo["cod_activo"], _numero(activo["coste"]) / vida,
+                 alta, alta + int(vida * 12))
 
-        for categoria in CATEGORIAS:
-            resultado[categoria] += gastos_campo[categoria] * porcentaje
 
-    return resultado
+def _informe(cursor, cliente, anio):
+    cursor.execute("""SELECT cod_campo, nom_campo, superficie, mes_cierre
+                      FROM explotaciones WHERE cod_cliente=%s""", (cliente,))
+    campos = {c["cod_campo"]: c for c in cursor.fetchall()}
+    periodos = {k: periodo_campana(int(c["mes_cierre"]), anio) for k, c in campos.items()}
+    cierre = max((int(c["mes_cierre"]) for c in campos.values()), default=12)
+    periodos[SIN_CAMPO] = periodo_campana(cierre, anio)
+    gastos = {k: dict.fromkeys(CATEGORIAS, Decimal(0)) for k in periodos}
+    hoy = _hoy()
+    _costes_mensuales(cursor, cliente, periodos, gastos, hoy)
+    resumen, ventas = {}, []
+    for campo, (inicio, fin) in periodos.items():
+        sin_campo = campo == SIN_CAMPO
+        filtro = "cod_campo IS NULL" if sin_campo else "cod_campo = %s"
+        params = (cliente, inicio, min(fin, hoy + timedelta(days=1)))
+        if not sin_campo:
+            params += (campo,)
+        cursor.execute(f"""
+            SELECT cod_fruta, SUM(total_bruto) AS bruto, SUM(iva) AS iva, SUM(kg_ingreso) AS kg
+            FROM ingresos_clientes WHERE cod_cliente=%s AND fec_ingreso >= %s AND fec_ingreso < %s
+            AND {filtro} GROUP BY cod_fruta
+        """, params)
+        ingresos = kg = Decimal(0)
+        for venta in cursor.fetchall():
+            ingresos += _numero(venta["bruto"])
+            kg += _numero(venta["kg"])
+            gastos[campo]["iva"] += _numero(venta["iva"])
+            if not sin_campo and venta["cod_fruta"] is not None:
+                ventas.append(venta)
+
+        cursor.execute(f"""
+            SELECT g.tip_gasto, SUM(gc.imp_gasto) AS importe
+            FROM gastos_cliente gc JOIN gastos g USING (cod_tip_gasto)
+            WHERE gc.cod_cliente=%s AND gc.fec_gasto >= %s AND gc.fec_gasto < %s
+            AND gc.{filtro} GROUP BY g.tip_gasto
+        """, params)
+        for fila in cursor.fetchall():
+            categoria = "operativos" if (fila["tip_gasto"] or "").strip().upper() == "OPERATIVOS" else "administrativos"
+            gastos[campo][categoria] += _numero(fila["importe"])
+        if not sin_campo:
+            cursor.execute("""
+                SELECT SUM(t.cant_trata * gp.imp_ud_prod) AS importe
+                FROM tratamientos t JOIN gastos_productos gp ON gp.cod_gasto_prod=t.cod_gasto
+                  AND gp.cod_cliente=t.cod_cliente
+                WHERE t.cod_cliente=%s AND t.fec_trata >= %s AND t.fec_trata < %s AND t.cod_campo=%s
+            """, params)
+            gastos[campo]["productos"] = _numero(cursor.fetchone()["importe"])
+        coste = total_campo(gastos[campo])
+        if not sin_campo or ingresos or coste:
+            resumen[campo] = dict(codCampo=campo, nomCampo="Sin campo" if sin_campo else campos[campo]["nom_campo"],
+                                  superficie=0 if sin_campo else campos[campo]["superficie"],
+                                  ingresos=float(ingresos), kgIngreso=float(kg), gastos=float(coste))
+    return resumen, gastos, ventas
+
+
+def _consultar(cliente, anio, por_cultivo=False):
+    conn = get_db_connection()
+    try:
+        cursor = conn.cursor()
+        resumen, gastos, ventas = _informe(cursor, cliente, anio)
+        if not por_cultivo:
+            return resumen, gastos
+        cursor.execute("""
+            SELECT ec.cod_campo, ec.cod_fruta, c.variedad, SUM(ec.num_arboles) AS arboles
+            FROM explotaciones_cultivos ec JOIN explotaciones e ON e.cod_campo=ec.cod_campo
+            JOIN cultivo c ON c.cod_fruta=ec.cod_fruta
+            WHERE e.cod_cliente=%s GROUP BY ec.cod_campo, ec.cod_fruta, c.variedad
+        """, (cliente,))
+        filas = cursor.fetchall()
+        arboles = defaultdict(Decimal)
+        cultivos, detalle = {}, {}
+        for fila in filas:
+            fruta = fila["cod_fruta"]
+            arboles[fila["cod_campo"]] += _numero(fila["arboles"])
+            cultivos[fruta] = dict(codFruta=fruta, nomFruta=fila["variedad"], ingresos=0,
+                                   kgIngreso=0, superficie=0, gastos=0)
+            detalle[fruta] = dict.fromkeys(CATEGORIAS, Decimal(0))
+        for fila in filas:
+            campo, fruta = fila["cod_campo"], fila["cod_fruta"]
+            if arboles[campo] <= 0:
+                continue
+            peso = _numero(fila["arboles"]) / arboles[campo]
+            cultivos[fruta]["superficie"] += float(_numero(resumen[campo]["superficie"]) * peso)
+            for categoria in CATEGORIAS:
+                detalle[fruta][categoria] += gastos[campo][categoria] * peso
+            cultivos[fruta]["gastos"] = float(total_campo(detalle[fruta]))
+        for venta in ventas:
+            fruta = venta["cod_fruta"]
+            if fruta not in cultivos:
+                cursor.execute("SELECT variedad FROM cultivo WHERE cod_fruta=%s", (fruta,))
+                nombre = cursor.fetchone()
+                cultivos[fruta] = dict(codFruta=fruta, nomFruta=nombre["variedad"] if nombre else "",
+                                       ingresos=0, kgIngreso=0, superficie=0, gastos=0)
+                detalle[fruta] = dict.fromkeys(CATEGORIAS, Decimal(0))
+            cultivos[fruta]["ingresos"] += float(venta["bruto"] or 0)
+            cultivos[fruta]["kgIngreso"] += float(venta["kg"] or 0)
+        return cultivos, detalle
+    finally:
+        conn.close()
+
+
+def get_ingresos_totales_service(cod_cliente, anio_cierre):
+    campos, _ = _consultar(cod_cliente, anio_cierre)
+    return [{"ingresoTotal": sum(c["ingresos"] for c in campos.values())}]
+
+
+def get_gastos_totales_service(cod_cliente, anio_cierre):
+    campos, _ = _consultar(cod_cliente, anio_cierre)
+    return [{"gastosTotales": sum(c["gastos"] for c in campos.values())}]
+
+
+def get_grafica_campos_servicio(cod_cliente, anio_cierre):
+    campos, _ = _consultar(cod_cliente, anio_cierre)
+    return {str(k): v for k, v in campos.items()}
+
+
+def get_grafica_culotivo_services(cod_cliente, anio_cierre):
+    return list(_consultar(cod_cliente, anio_cierre, True)[0].values())
+
+
+def get_desglose_gastos_campo_servicio(cod_cliente, cod_campo, anio_cierre):
+    _, gastos = _consultar(cod_cliente, anio_cierre)
+    if cod_campo != SIN_CAMPO and not str(cod_campo).isdecimal():
+        return {}
+    clave = SIN_CAMPO if cod_campo == SIN_CAMPO else int(cod_campo)
+    if clave not in gastos:
+        return {}
+    return {cod_campo: dict(codCampo=clave, **{k: float(v) for k, v in gastos[clave].items()})}
+
+
+def get_desglose_gastos_cultivo_servicio(cod_cliente, cod_fruta, anio_cierre):
+    _, gastos = _consultar(cod_cliente, anio_cierre, True)
+    detalle = gastos.get(int(cod_fruta), dict.fromkeys(CATEGORIAS, 0))
+    return dict(codFruta=cod_fruta, **{k: float(v) for k, v in detalle.items()})
+
 
 def obtener_periodo_campana_campo(
-    cursor, cod_cliente, cod_campo, anio_inicio
+    cursor, cod_cliente, cod_campo, anio_cierre
 ):
-    # Mes de cierre del campo de referencia
-    mes_cierre_ref = int(
-        obtener_cierre_anual(cursor, cod_cliente)
-    )
-
     # Mes de cierre del campo solicitado
     cursor.execute(
         """
@@ -443,28 +240,4 @@ def obtener_periodo_campana_campo(
 
     mes_cierre_campo = int(row["mes_cierre"])
 
-    # Determinar en qué año cierra este campo
-    if mes_cierre_campo <= mes_cierre_ref:
-        anio_cierre = anio_inicio + 1
-    else:
-        anio_cierre = anio_inicio
-
-    # Primer día del mes posterior al cierre
-    mes_siguiente = (mes_cierre_campo % 12) + 1
-
-    anio_siguiente = (
-        anio_cierre + 1
-        if mes_cierre_campo == 12
-        else anio_cierre
-    )
-
-    fecha_fin = date(
-        anio_siguiente, mes_siguiente, 1
-    )
-
-    # Inicio de la campaña: un año antes
-    fecha_inicio = date(
-        anio_siguiente - 1, mes_siguiente, 1
-    )
-
-    return fecha_inicio, fecha_fin
+    return periodo_campana(mes_cierre_campo, anio_cierre)

@@ -38,6 +38,50 @@ def _cultivos(cursor, campo, cliente):
     return rows
 
 
+def _opciones_campo(cur, campo, cliente):
+    rows = _cultivos(cur, campo, cliente)
+    return {
+        "superficie": rows[0]["superficie"],
+        "cultivos": [{"codigo": r["cod_fruta"], "nombre": " · ".join(
+            filter(None, [r["nom_fruta"], r["variedad"]]))}
+            for r in rows if r["cod_fruta"] is not None],
+    }
+
+
+def opciones_riego(campo, cliente):
+    with get_db_connection() as conn, conn.cursor() as cur:
+        return _opciones_campo(cur, campo, cliente)
+
+
+def opciones_fertilizacion(campo, cliente):
+    with get_db_connection() as conn, conn.cursor() as cur:
+        datos = _opciones_campo(cur, campo, cliente)
+        # Mantener cada compra separada y permitir productos aún sin clasificar.
+        cur.execute("""
+            SELECT gp.cod_gasto_prod AS "codGasto", p.cod_producto AS "codProd",
+                   p.nom_producto AS "nomProd", p.ud_med_p AS unidad,
+                   CAST(gp.fec_compra AS TEXT) AS fecha,
+                   CAST(gp.unidades_prod - COALESCE(gp.uds_consumido, 0) AS TEXT) AS disponible,
+                   p.cod_material_fertilizante AS "codMaterialFertilizante",
+                   p.densidad, p.cod_ud_densidad AS "codUdDensidad",
+                   d.ud_medida AS "unidadDensidad",
+                   (SELECT CASE WHEN count(*) = 1 THEN MIN(m.cod_ud_med) END FROM medidas m
+                    WHERE lower(trim(m.ud_medida_ext)) = lower(trim(p.ud_med_p))
+                       OR lower(trim(m.ud_medida)) = CASE lower(trim(p.ud_med_p))
+                            WHEN 'kilos' THEN 'kg' WHEN 'litros' THEN 'l'
+                            ELSE lower(trim(p.ud_med_p)) END) AS "codUdMed"
+            FROM gastos_productos gp
+            JOIN productos p ON p.cod_producto = gp.cod_producto
+            LEFT JOIN medidas d ON d.cod_ud_med = p.cod_ud_densidad
+            WHERE gp.cod_cliente = %s
+              AND upper(trim(p.sub_tip_producto)) = 'ABONO - FERTILIZANTE'
+              AND gp.unidades_prod > COALESCE(gp.uds_consumido, 0)
+            ORDER BY p.nom_producto, gp.fec_compra DESC NULLS LAST, gp.cod_gasto_prod
+        """, (cliente,))
+        datos["compras"] = cur.fetchall()
+        return datos
+
+
 def opciones_fito(campo, cliente):
     with get_db_connection() as conn:
         cur = conn.cursor()
@@ -232,3 +276,88 @@ def get_eficacia_trat_service():
         for efi in eficacias]
     finally:
         conn.close()
+
+
+def _consultar_catalogo(consulta, filtro="", parametros=()):
+    with get_db_connection() as conn, conn.cursor() as cursor:
+        cursor.execute(consulta + """
+            WHERE (fecha_alta IS NULL OR fecha_alta <= CURRENT_DATE)
+              AND (fecha_baja IS NULL OR fecha_baja > CURRENT_DATE)
+        """ + filtro + " ORDER BY 2", parametros)
+        return cursor.fetchall()
+
+
+def get_sistemas_riego_service():
+    return _consultar_catalogo("""
+        SELECT cod_sistema_riego AS "codSistemaRiego",
+               nom_sistema_riego AS "nomSistemaRiego"
+        FROM public.sistemas_riego
+    """)
+
+
+def get_procedencias_agua_service():
+    return _consultar_catalogo("""
+        SELECT cod_procedencia_agua AS "codProcedenciaAgua",
+               nom_procedencia_agua AS "nomProcedenciaAgua", observaciones
+        FROM public.procedencias_agua
+    """)
+
+
+def get_tipos_energia_service():
+    return _consultar_catalogo("""
+        SELECT cod_tipo_energia AS "codTipoEnergia",
+               nom_tipo_energia AS "nomTipoEnergia"
+        FROM public.tipos_energia
+    """)
+
+
+def get_tipos_fertilizacion_service():
+    return _consultar_catalogo("""
+        SELECT cod_tipo_fertilizacion AS "codTipoFertilizacion",
+               nom_tipo_fertilizacion AS "nomTipoFertilizacion"
+        FROM public.tipos_fertilizacion
+    """)
+
+
+def get_metodos_aplicacion_fertilizacion_service():
+    return _consultar_catalogo("""
+        SELECT cod_metodo_aplicacion AS "codMetodoAplicacion",
+               nom_metodo_aplicacion AS "nomMetodoAplicacion"
+        FROM public.metodos_aplicacion_fertilizacion
+    """)
+
+
+def get_materiales_fertilizantes_service():
+    return _consultar_catalogo("""
+        SELECT cod_material_fertilizante AS "codMaterialFertilizante",
+               nom_material_fertilizante AS "nomMaterialFertilizante", campos_a_registrar AS "camposARegistrar"
+        FROM public.materiales_fertilizantes
+    """)
+
+
+def get_tratamientos_estiercol_service():
+    return _consultar_catalogo("""
+        SELECT cod_tratamiento_estiercol AS "codTratamientoEstiercol",
+               nom_tratamiento_estiercol AS "nomTratamientoEstiercol"
+        FROM public.tratamientos_estiercol
+    """)
+
+
+def get_buenas_practicas_service(ambito=None):
+    if ambito not in (None, "riego", "fertilizacion", "fitosanitario"):
+        raise ValueError("Ámbito válido: riego, fertilizacion o fitosanitario")
+    return _consultar_catalogo("""
+        SELECT cod_buena_practica AS "codBuenaPractica",
+               nom_buena_practica AS "nomBuenaPractica",
+               ambito_fitosanitario AS "ambitoFitosanitario",
+               ambito_fertilizacion AS "ambitoFertilizacion",
+               ambito_riego AS "ambitoRiego"
+        FROM public.buenas_practicas
+    """, """
+        AND CASE %s::text
+            WHEN 'riego' THEN ambito_riego
+            WHEN 'fertilizacion' THEN ambito_fertilizacion
+            WHEN 'fitosanitario' THEN ambito_fitosanitario
+            ELSE TRUE
+        END
+    """, (ambito,))

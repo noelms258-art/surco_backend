@@ -1,23 +1,22 @@
 from werkzeug.security import check_password_hash
-from flask_jwt_extended import create_access_token
+from flask_jwt_extended import create_access_token, create_refresh_token
 from app.db import get_db_connection
 
 
 def login_usuario(email, password):
 
-    conexion = get_db_connection()
-
-    usuario = conexion.execute(
-        '''
-        SELECT
-            cod_cliente,
-            email,
-            contra
-        FROM Usuarios
-        WHERE email = %s
-        ''',
-        (email,)
-    ).fetchone()
+    with get_db_connection() as conexion:
+        usuario = conexion.execute(
+            '''
+            SELECT
+                cod_cliente,
+                email,
+                contra
+            FROM Usuarios
+            WHERE email = %s
+            ''',
+            (email,)
+        ).fetchone()
 
     if usuario is None:
         return None
@@ -34,6 +33,7 @@ def login_usuario(email, password):
 
     return {
         'token': token,
+        'refresh_token': create_refresh_token(identity=str(usuario['cod_cliente'])),
         'usuario': {
             'cod_cliente': usuario['cod_cliente'],
             'email': usuario['email']

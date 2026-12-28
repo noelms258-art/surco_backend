@@ -1,9 +1,16 @@
+from app.utils.nutrientes import COLUMNAS, aportes
 from app.db import get_db_connection
 from datetime import datetime
 from decimal import Decimal
+import re
+from app.services.importes import positivo
 
-from app.utils.utils import obtener_mes_cierre
+from app.utils.utils import obtener_mes_cierre, ejercicios_vigentes
 
+
+
+def _inicio_campana(cierre):
+    return ejercicios_vigentes(cierre, datetime.now())[0]
 
 
 def get_plan_abonado_service(cod_campo):
@@ -28,20 +35,23 @@ def get_plan_abonado_service(cod_campo):
 
     meses_ordenados = meses[mes_cierre:] + meses[:mes_cierre]
 
+    inicio = _inicio_campana(mes_cierre)
     params = (
         cod_campo,
-        datetime.now().year,
+        inicio,
         mes_cierre,
-        datetime.now().year + 1,
+        inicio if mes_cierre == 12 else inicio + 1,
         mes_cierre,
     )
 
-    resultado = {mes: {"nutrientes": {}, "productos": []} for mes in meses_ordenados}
+    resultado = {mes: {"nutrientes": {}, "nutrientesManuales": {}, "productos": []} for mes in meses_ordenados}
 
     cursor.execute(
         "select (CASE MES WHEN 1 THEN 'Enero' WHEN 2 THEN 'Febrero' WHEN 3 THEN 'Marzo' WHEN 4 THEN 'Abril' WHEN 5 THEN 'Mayo' WHEN 6 THEN 'Junio' WHEN 7 THEN 'Julio'"
         " WHEN 8 THEN 'Agosto' WHEN 9 THEN 'Septiembre' WHEN 10 THEN 'Octubre' WHEN 11 THEN 'Noviembre' WHEN 12 THEN 'Diciembre' END) AS MES,"
-        " MACRO_PH, MACRO_N, MACRO_K, MACRO_CA, MICRO_FE, MICRO_ZN, MICRO_MN, MICRO_CU"
+        " MACRO_PH, MACRO_N, MACRO_K, MACRO_CA, MICRO_FE, MICRO_ZN, MICRO_MN, MICRO_CU,"
+        " macro_ph_manual, macro_n_manual, macro_k_manual, macro_ca_manual,"
+        " micro_fe_manual, micro_zn_manual, micro_mn_manual, micro_cu_manual, objetivos_separados"
         " from Plan_Abonado"
         " where COD_CAMPO = %s and ((EJERCICIO = %s AND mes > %s) OR (ejercicio = %s and mes <= %s))",
         params,
@@ -51,16 +61,13 @@ def get_plan_abonado_service(cod_campo):
     for r in rows:
         mes = r["mes"]
         if mes in resultado:
-            resultado[mes]["nutrientes"] = {
-                "fosforo": r["macro_ph"],
-                "nitrogeno": r["macro_n"],
-                "potasio": r["macro_k"],
-                "calcio": r["macro_ca"],
-                "hierro": r["micro_fe"],
-                "zinc": r["micro_zn"],
-                "manganeso": r["micro_mn"],
-                "cobre": r["micro_cu"],
-            }
+            totales = {k: r[col] for k, col in zip(NUTRIENTES, COLUMNAS)}
+            resultado[mes]["nutrientes"] = totales
+            resultado[mes]["historico"] = not r["objetivos_separados"]
+            resultado[mes]["nutrientesManuales"] = (
+                {k: r[col + "_manual"] for k, col in zip(NUTRIENTES, COLUMNAS)}
+                if r["objetivos_separados"] else totales.copy()
+            )
 
     cursor.execute(
         "select (CASE pl.MES WHEN 1 THEN 'Enero' WHEN 2 THEN 'Febrero' WHEN 3 THEN 'Marzo' WHEN 4 THEN 'Abril' WHEN 5 THEN 'Mayo' WHEN 6 THEN 'Junio' WHEN 7 THEN 'Julio'"
@@ -101,57 +108,82 @@ def mes_a_numero(mes):
     return meses.get(mes)
 
 
-def calcular_nutrientes_desde_productos(cursor, prods):
-    totales = {
-        "fosforo": 0,
-        "nitrogeno": 0,
-        "potasio": 0,
-        "calcio": 0,
-        "hierro": 0,
-        "zinc": 0,
-        "manganeso": 0,
-        "cobre": 0,
-    }
+NUTRIENTES = ("fosforo", "nitrogeno", "potasio", "calcio", "hierro", "zinc", "manganeso", "cobre")
 
-    sql_nutrientes_producto = """
-        SELECT MACRO_PH, MACRO_N, MACRO_K, MACRO_CA,
-               MICRO_FE, MICRO_ZN, MICRO_MN, MICRO_CU
-        FROM Productos
-        WHERE COD_PRODUCTO = %s
-    """
 
+def _cantidad(valor, campo, producto=False):
+    texto = "" if valor is None else str(valor).strip()
+    if not texto and not producto:
+        return None
+    if not re.fullmatch(r"[0-9]+(?:[.,][0-9]+)?|[.,][0-9]+", texto):
+        raise ValueError(f"{campo}: cantidad incorrecta")
+    if producto:
+        try:
+            return positivo(texto)
+        except ValueError:
+            raise ValueError(f"{campo}: la cantidad debe ser mayor que cero") from None
+    return Decimal(texto.replace(",", "."))
+
+
+def _normalizar_meses(meses):
+    if not isinstance(meses, dict) or not meses:
+        raise ValueError("Faltan los meses del plan")
+    resultado = {}
+    for mes, datos in meses.items():
+        if not mes_a_numero(mes) or not isinstance(datos, dict):
+            raise ValueError(f"Mes incorrecto: {mes}")
+        manual = datos.get("nutrientes", {})
+        productos = datos.get("productos", [])
+        if not isinstance(manual, dict) or not isinstance(productos, list):
+            raise ValueError(f"{mes}: formato incorrecto")
+        if set(manual).difference(NUTRIENTES):
+            raise ValueError(f"{mes}: nutriente desconocido")
+        nutrientes = {k: _cantidad(manual.get(k), f"{mes} - {k}") for k in NUTRIENTES}
+        lineas = []
+        for i, prod in enumerate(productos, 1):
+            campo = f"{mes} - producto {i}"
+            if not isinstance(prod, dict) or not prod.get("codProd"):
+                raise ValueError(f"{campo}: falta el producto")
+            lineas.append({**prod, "cant": _cantidad(prod.get("cant"), campo, producto=True)})
+        if lineas or any(v is not None for v in nutrientes.values()):
+            resultado[mes] = {"productos": lineas, "nutrientes": nutrientes}
+    return resultado
+
+
+def calcular_nutrientes_desde_productos(cursor, prods, avisos, mes):
+    totales = dict.fromkeys(NUTRIENTES, Decimal(0))
     for prod in prods:
-        cod_prod = prod.get("codProd")
-        cantidad = Decimal(str(prod.get("cant") or 0))
-
-        cursor.execute(sql_nutrientes_producto, (cod_prod,))
-        row = cursor.fetchone()
-
-        if not row:
-            raise ValueError(f"No se encontró el producto con código {cod_prod}")
-
-        totales["fosforo"] += (row["macro_ph"] or 0) * cantidad
-        totales["nitrogeno"] += (row["macro_n"] or 0) * cantidad
-        totales["potasio"] += (row["macro_k"] or 0) * cantidad
-        totales["calcio"] += (row["macro_ca"] or 0) * cantidad
-        totales["hierro"] += (row["micro_fe"] or 0) * cantidad
-        totales["zinc"] += (row["micro_zn"] or 0) * cantidad
-        totales["manganeso"] += (row["micro_mn"] or 0) * cantidad
-        totales["cobre"] += (row["micro_cu"] or 0) * cantidad
-
+        cursor.execute("""
+            SELECT p.*, d.ud_medida AS unidad_densidad
+            FROM productos p LEFT JOIN medidas d ON d.cod_ud_med = p.cod_ud_densidad
+            WHERE p.cod_producto = %s
+        """, (prod["codProd"],))
+        producto = cursor.fetchone()
+        if not producto:
+            raise ValueError("Producto no encontrado")
+        valores = aportes(producto, prod["cant"])
+        if valores is None:
+            avisos.append(f"{mes} - {producto['nom_producto']}: sin cálculo nutricional. Revisa unidad y densidad.")
+            continue
+        for clave, valor in zip(NUTRIENTES, valores):
+            totales[clave] += valor
     return totales
 
 
 def insert_plan_abonado_service(data):
+    try:
+        plan_meses = _normalizar_meses(data.get("meses") if isinstance(data, dict) else None)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}, 400
+
     conn = get_db_connection()
     cursor = conn.cursor()
-    plan_meses = data.get("meses", {})
     cod_campo = data.get("codCampo", "")
 
     try:
         mes_cierre = obtener_mes_cierre(cursor, cod_campo)
-        anio_inicio = datetime.now().year
-        anio_fin = anio_inicio + 1
+        anio_inicio = _inicio_campana(mes_cierre)
+        anio_fin = anio_inicio if mes_cierre == 12 else anio_inicio + 1
 
         cod_abonado = eliminar_plan_abonado(cursor, cod_campo, mes_cierre, anio_inicio, anio_fin)
 
@@ -166,9 +198,12 @@ def insert_plan_abonado_service(data):
         sql = """
             INSERT INTO Plan_Abonado (cod_abonado, COD_CAMPO, EJERCICIO, MES, COD_PRODUCTO, cant_abonado,
                 MACRO_PH, MACRO_N, MACRO_K, MACRO_CA,
-                MICRO_FE, MICRO_ZN, MICRO_MN, MICRO_CU
+                MICRO_FE, MICRO_ZN, MICRO_MN, MICRO_CU,
+                macro_ph_manual, macro_n_manual, macro_k_manual, macro_ca_manual,
+                micro_fe_manual, micro_zn_manual, micro_mn_manual, micro_cu_manual, objetivos_separados
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s, %s, %s, %s, TRUE)
         """
 
         sqlProds = """
@@ -179,7 +214,7 @@ def insert_plan_abonado_service(data):
         """
 
         insertados = 0
-        ejer = datetime.now().year
+        avisos = []
 
         for mes, plan_mes in plan_meses.items():
 
@@ -197,53 +232,18 @@ def insert_plan_abonado_service(data):
             else:
                 ejer = anio_fin
 
-            prods = plan_mes.get("productos", [])
-            nutrs_manual = plan_mes.get("nutrientes", {}) or {}
+            prods = plan_mes["productos"]
+            nutrs_prod = calcular_nutrientes_desde_productos(cursor, prods, avisos, mes)
+            manual = plan_mes["nutrientes"]
+            objetivos = []
+            for k in NUTRIENTES:
+                objetivos.append(nutrs_prod[k] if manual[k] is None else manual[k])
+                if manual[k] is not None and nutrs_prod[k] > manual[k]:
+                    avisos.append(f"{mes} - {k}: los productos superan el objetivo en {nutrs_prod[k] - manual[k]:f}")
 
-            nutrientes_vacios = all(
-                nutrs_manual.get(k) in (None, "", 0)
-                for k in [
-                    "fosforo", "nitrogeno", "potasio", "calcio",
-                    "hierro", "zinc", "manganeso", "cobre"
-                ]
-            )
-
-            if len(prods) == 0 and nutrientes_vacios:
-                continue
-
-            # Si no vienen nutrientes pero sí productos, los calculamos
-            if len(prods) > 0:
-                nutrs_prod = calcular_nutrientes_desde_productos(cursor, prods)
-
-            nutrs = {
-                "fosforo": (nutrs_manual.get("fosforo") or 0) + (nutrs_prod.get("fosforo") or 0),
-                "nitrogeno": (nutrs_manual.get("nitrogeno") or 0) + (nutrs_prod.get("nitrogeno") or 0),
-                "potasio": (nutrs_manual.get("potasio") or 0) + (nutrs_prod.get("potasio") or 0),
-                "calcio": (nutrs_manual.get("calcio") or 0) + (nutrs_prod.get("calcio") or 0),
-                "hierro": (nutrs_manual.get("hierro") or 0) + (nutrs_prod.get("hierro") or 0),
-                "zinc": (nutrs_manual.get("zinc") or 0) + (nutrs_prod.get("zinc") or 0),
-                "manganeso": (nutrs_manual.get("manganeso") or 0) + (nutrs_prod.get("manganeso") or 0),
-                "cobre": (nutrs_manual.get("cobre") or 0) + (nutrs_prod.get("cobre") or 0),
-            }
-
-            # ----------------------------------------
-            # 1. INSERTAMOS PLAN_ABONADO
-            # ----------------------------------------
             params = (
-                cod_abonado,
-                cod_campo,
-                ejer,
-                mes_num,
-                None,
-                None,
-                nutrs.get("fosforo"),
-                nutrs.get("nitrogeno"),
-                nutrs.get("potasio"),
-                nutrs.get("calcio"),
-                nutrs.get("hierro"),
-                nutrs.get("zinc"),
-                nutrs.get("manganeso"),
-                nutrs.get("cobre"),
+                cod_abonado, cod_campo, ejer, mes_num, None, None,
+                *objetivos, *(manual[k] for k in NUTRIENTES),
             )
 
             cursor.execute(sql, params)
@@ -268,7 +268,7 @@ def insert_plan_abonado_service(data):
             insertados += 1
 
         conn.commit()
-        return {"ok": True, "insertados": insertados}, 201
+        return {"ok": True, "insertados": insertados, "avisos": avisos}, 201
 
     except Exception as e:
         conn.rollback()
