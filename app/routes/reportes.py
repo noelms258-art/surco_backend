@@ -20,7 +20,7 @@ def leer_campana():
 @reportes_eco_bp.route("/campanaActual", methods=["GET"])
 @jwt_required()
 def get_campana_actual():
-    return jsonify(anioCierre=campana_actual(get_jwt_identity()))
+    return jsonify(campana_actual(get_jwt_identity()))
 
 
 @reportes_eco_bp.route("/ingresosTotales", methods=["GET"])

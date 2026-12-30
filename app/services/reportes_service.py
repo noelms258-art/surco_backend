@@ -14,10 +14,22 @@ def total_campo(desglose):
     return sum(desglose[k] for k in CATEGORIAS)
 
 
+def campanas_disponibles(cursor, cliente):
+    cursor.execute("""
+        SELECT MAX(mes_cierre) AS cierre_global, MIN(mes_cierre) AS primer_cierre
+        FROM explotaciones WHERE cod_cliente = %s
+    """, (cliente,))
+    fila = cursor.fetchone()
+    hoy = _hoy()
+    # El primer campo que cierra abre la siguiente campaña antes que el resto.
+    actual = ejercicios_vigentes(int(fila["cierre_global"] or 12), hoy)[1]
+    ultima = ejercicios_vigentes(int(fila["primer_cierre"] or 12), hoy)[1]
+    return {"anioCierre": actual, "ultimoAnioDisponible": ultima}
+
+
 def campana_actual(cliente):
     with get_db_connection() as conn, conn.cursor() as cursor:
-        cierre = obtener_cierre_anual(cursor, cliente)
-    return ejercicios_vigentes(cierre, date.today())[1]
+        return campanas_disponibles(cursor, cliente)
 
 
 SIN_CAMPO = "sin_campo"

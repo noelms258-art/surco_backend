@@ -33,8 +33,8 @@ class StockTest(unittest.TestCase):
         self.db.row_factory = sqlite3.Row
         self.enterContext(patch.object(servicio, "get_db_connection", return_value=self.db))
         self.db.executescript("""
-            CREATE TABLE explotaciones(cod_campo, cod_cliente, superficie);
-            INSERT INTO explotaciones VALUES(1,8,1);
+            CREATE TABLE explotaciones(cod_campo, cod_cliente, superficie,cod_sistema_riego);
+            INSERT INTO explotaciones VALUES(1,8,1,NULL);
             CREATE TABLE explotaciones_cultivos(cod_campo,cod_fruta);
             INSERT INTO explotaciones_cultivos VALUES(1,3),(1,4);
             CREATE TABLE cultivo(cod_fruta,nom_fruta,variedad);
@@ -85,6 +85,14 @@ class StockTest(unittest.TestCase):
 
     def valor(self, sql):
         return self.db.execute(sql).fetchone()[0]
+
+    def test_sistema_del_campo(self):
+        form = dict(self.form, productos=[], metodo=None, agua="10", unidad="L", sistema="1")
+        servicio.insert_riego_service(form, 8)
+        self.assertEqual(self.valor("SELECT cod_sistema_riego FROM explotaciones"), "1")
+        form.update(idSolicitud="solicitud02", sistema="otro")
+        servicio.insert_riego_service(form, 8)
+        self.assertEqual(self.valor("SELECT COUNT(*) FROM riegos WHERE cod_sistema_riego='1'"), 2)
 
     def test_sin_plan_reintento_y_cambio(self):
         self.enviar(self.form)

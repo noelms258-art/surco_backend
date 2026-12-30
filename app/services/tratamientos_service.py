@@ -40,7 +40,10 @@ def _cultivos(cursor, campo, cliente):
 
 def _opciones_campo(cur, campo, cliente):
     rows = _cultivos(cur, campo, cliente)
+    cur.execute("""SELECT cod_sistema_riego FROM explotaciones
+                   WHERE cod_campo = %s AND cod_cliente = %s""", (campo, cliente))
     return {
+        "codSistemaRiego": cur.fetchone()["cod_sistema_riego"],
         "superficie": rows[0]["superficie"],
         "cultivos": [{"codigo": r["cod_fruta"], "nombre": " · ".join(
             filter(None, [r["nom_fruta"], r["variedad"]]))}

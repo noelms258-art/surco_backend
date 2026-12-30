@@ -2,6 +2,7 @@ from flask import Flask
 from flask_cors import CORS
 from flask_jwt_extended import JWTManager
 
+from app.routes.registro import registro_bp
 from app.routes.usuarios import usuarios_bp
 from app.routes.productos import productos_bp
 from app.routes.gastos import gastos_bp
@@ -25,6 +26,7 @@ def create_app():
 
     JWTManager(app)
 
+    app.register_blueprint(registro_bp)
     app.register_blueprint(usuarios_bp)
     app.register_blueprint(productos_bp)
     app.register_blueprint(gastos_bp)

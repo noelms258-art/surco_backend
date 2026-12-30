@@ -30,7 +30,7 @@ class FertilizacionTest(unittest.TestCase):
             [{"cod_fruta": i, "superficie": 5} for i in (3, 4)],
             [{"cod_ud_med": 17, "ud_medida": "L"}],
         ]
-        self.cur.fetchone.side_effect = [{"cod_actuacion": 10}, 1]
+        self.cur.fetchone.side_effect = [{"cod_actuacion": 10}, {"cod_sistema_riego": "6"}, 1]
         self.assertEqual(servicio.insert_riego_service(datos, 8)["codActuacion"], 10)
         llamadas = [(c.args[0], c.args[1] if len(c.args) > 1 else ()) for c in self.cur.execute.call_args_list]
         self.assertEqual([args[4] for sql, args in llamadas if "INSERT INTO actuaciones " in sql], ["RIEGO"])
@@ -46,7 +46,7 @@ class FertilizacionTest(unittest.TestCase):
             [{"cod_fruta": i, "superficie": 5} for i in (3, 4)],
             [{"cod_ud_med": i, "ud_medida": u} for i, u in enumerate(["kg", "kg/ha", "m³"], 1)],
         ]
-        self.cur.fetchone.side_effect = [{"cod_actuacion": 10}, 1, 1, 1, {"cod_fertilizacion": 11},
+        self.cur.fetchone.side_effect = [{"cod_actuacion": 10}, 1, 1, {"cod_sistema_riego": "6"}, 1, {"cod_fertilizacion": 11},
                                          1, self.producto, {"cod_fertilizacion_producto": 12}]
         servicio.insert_fertilizacion_service(self.form, 8)
         def params(texto):

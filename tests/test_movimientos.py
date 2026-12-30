@@ -68,7 +68,7 @@ class Movimientos(unittest.TestCase):
             CREATE TABLE gastos_productos(cod_gasto_prod,cod_producto,cod_cliente,unidades_prod,imp_ud_prod,
                 imp_total_prod,cod_campo,fec_compra,uds_consumido);
             CREATE TABLE tratamientos(cod_campo,cant_trata,cod_gasto,cod_cliente,fec_trata);
-            CREATE TABLE activos_clientes(cod_activo,cod_cliente,nom_activo,cod_tipo_activo,coste,vida_util,fec_compra);
+            CREATE TABLE activos_clientes(cod_activo,cod_cliente,nom_activo,cod_tipo_activo,coste,vida_util,fec_compra,cod_roma);
             CREATE TABLE terceros(cod_cliente,cod_tercero,salario_anual,horario_mes);
             INSERT INTO terceros VALUES(7,8,100,10),(7,9,200,10);
             ALTER TABLE terceros ADD COLUMN fecha_inicio;
@@ -78,6 +78,29 @@ class Movimientos(unittest.TestCase):
         """)
         self.fecha = "2026-07-01"
         self.venta = dict(codTipIngreso=1, codCampo=4, codFruta=9, txtKgs="5", txtImpKgs="2,5", fecIngreso=self.fecha)
+
+    def test_selector_con_cierres_distintos(self):
+        self.c.execute("INSERT INTO explotaciones(cod_cliente,cod_campo,mes_cierre) VALUES(7,6,12)")
+        for dia, ultimo in [(date(2026, 6, 30), 2026), (date(2026, 7, 1), 2027)]:
+            with patch.object(informes, "_hoy", return_value=dia):
+                self.assertEqual(informes.campanas_disponibles(self.c, 7),
+                                 dict(anioCierre=2026, ultimoAnioDisponible=ultimo))
+                self.assertEqual(informes.campanas_disponibles(self.c, 99),
+                                 dict(anioCierre=2026, ultimoAnioDisponible=2026))
+
+    def test_acumulado_mensual(self):
+        self.c.executescript("""
+            UPDATE explotaciones SET mes_cierre=12;
+            DELETE FROM terceros;
+            INSERT INTO terceros VALUES(7,8,24000,160,'2025-01-01',NULL);
+            INSERT INTO activos_clientes(cod_cliente,cod_activo,coste,vida_util,fec_compra)
+                VALUES(7,1,24000,10,'2025-01-01');
+        """)
+        for mes in (1, 2, 12):
+            with patch.object(informes, "_hoy", return_value=date(2026, mes, 5)):
+                _, gastos, _ = informes._informe(self.c, 7, 2026)
+                self.assertEqual(gastos[informes.SIN_CAMPO]["salarios"], 2000 * mes)
+                self.assertEqual(gastos[informes.SIN_CAMPO]["activos"], 200 * mes)
 
     def test_cierre_por_campo_y_cliente(self):
         self.c.executescript("""
@@ -167,7 +190,7 @@ class Movimientos(unittest.TestCase):
     def test_sin_campo(self):
         self.c.executescript("""
             UPDATE terceros SET salario_anual=CASE cod_tercero WHEN 8 THEN 24000 ELSE 0 END;
-            INSERT INTO activos_clientes VALUES(1,7,'Tractor',1,20000,5,'2026-07-01');
+            INSERT INTO activos_clientes(cod_activo,cod_cliente,nom_activo,cod_tipo_activo,coste,vida_util,fec_compra) VALUES(1,7,'Tractor',1,20000,5,'2026-07-01');
             INSERT INTO gastos_tareas VALUES(1,4,7,10,'2026-07-10',1,8);
             INSERT INTO gastos_cliente(cod_tip_gasto,cod_cliente,imp_gasto,fec_gasto)
                 VALUES(2,7,150,'2026-10-01'),(2,8,999,'2026-10-01');
@@ -190,7 +213,7 @@ class Movimientos(unittest.TestCase):
             UPDATE terceros SET salario_anual=0 WHERE cod_tercero=9;
             INSERT INTO explotaciones(cod_cliente,cod_campo,mes_cierre) VALUES(7,6,6);
             INSERT INTO gastos_tareas VALUES(1,4,7,30,'2026-07-10',NULL,8),(2,6,7,50,'2026-07-10',NULL,8);
-            INSERT INTO activos_clientes VALUES(1,7,'Tractor',1,20000,5,'2021-07-01');
+            INSERT INTO activos_clientes(cod_activo,cod_cliente,nom_activo,cod_tipo_activo,coste,vida_util,fec_compra) VALUES(1,7,'Tractor',1,20000,5,'2021-07-01');
         """)
         campos = informes.get_grafica_campos_servicio(7, 2027)
         self.assertEqual(campos["4"]["gastos"], 750)
@@ -229,6 +252,12 @@ class Movimientos(unittest.TestCase):
         self.assertEqual(informes.get_gastos_totales_service(7, 2026)[0]["gastosTotales"], 0)
         detalle = informes.get_desglose_gastos_cultivo_servicio(7, 9, 2027)
         self.assertAlmostEqual(informes.total_campo(detalle), (35 + 100/12)*0.3)
+
+    def test_roma_opcional(self):
+        dato = dict(codTipActivo=1, nomActivo="Tractor", txtImp="50", txtVidaUtil="2", fechaActivo=self.fecha)
+        activos.insert_activos_servicio({"activos": [dato, dict(dato, codRoma=" "), dict(dato, codRoma=" 001-A ")]}, 7)
+        filas = self.c.db.execute("SELECT cod_roma FROM activos_clientes ORDER BY rowid")
+        self.assertEqual([fila[0] for fila in filas], [None, None, "001-A"])
 
     def test_compras(self):
         gastos.insert_gastos_agricolas({"gastosAgricolas": [dict(codProd=2,txtUnd="2,5",txtImp="3.5",fechaGast=self.fecha)]}, 7)

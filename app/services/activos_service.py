@@ -3,6 +3,15 @@ from app.services.importes import positivo
 from app.db import get_db_connection
 
 
+def codigo_roma(activo):
+    valor = activo.get("codRoma")
+    if valor is None:
+        return None
+    if not isinstance(valor, str):
+        raise ValueError("El código ROMA debe ser texto")
+    return valor.strip() or None
+
+
 def get_tipo_activos_servcice():
     conn = get_db_connection()
     try:
@@ -34,8 +43,8 @@ def insert_activos_servicio(data, cod_cliente):
 
         sql = """
             INSERT INTO activos_clientes
-            (cod_cliente, nom_activo, cod_tipo_activo, coste, vida_util, fec_compra)
-            VALUES (%s, %s, %s, %s, %s, %s)
+            (cod_cliente, nom_activo, cod_tipo_activo, coste, vida_util, fec_compra, cod_roma)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
         """
 
         params = []
@@ -53,6 +62,7 @@ def insert_activos_servicio(data, cod_cliente):
                     positivo(activo.get("txtImp")),
                     int(positivo(activo.get("txtVidaUtil"))),
                     fecha_movimiento(activo.get("fechaActivo")),
+                    codigo_roma(activo),
                 )
             )
 

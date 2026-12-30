@@ -13,7 +13,7 @@ def login_usuario(email, password):
                 email,
                 contra
             FROM Usuarios
-            WHERE email = %s
+            WHERE lower(trim(email)) = lower(trim(%s)) AND contra IS NOT NULL
             ''',
             (email,)
         ).fetchone()

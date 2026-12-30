@@ -117,7 +117,7 @@ def _producto(cur, item, fertilizacion, campo, cliente, inicio, fin, total, medi
           cliente, dosis, ud, p["nom_producto"]))
 
 
-def _aplicacion(cur, form, actuacion, practicas, productos, medidas):
+def _aplicacion(cur, form, actuacion, practicas, productos, medidas, cliente):
     verde = "20" in practicas
     tipo = metodo = sistema = agua = ud = nitrico = fosforo = documento = regfer = None
     if not verde:
@@ -133,7 +133,7 @@ def _aplicacion(cur, form, actuacion, practicas, productos, medidas):
 
     fertirriego = metodo in ("5", "6")
     if not verde and (fertirriego or form.get("regadio")):
-        sistema, agua, ud = _agua(cur, form, medidas)
+        sistema, agua, ud = _agua(cur, form, medidas, cliente, fertirriego)
         nitrico = _numero(form.get("nitrico"), 6, True)
         fosforo = _numero(form.get("fosforo"), 6, True)
         if fertirriego:
@@ -181,8 +181,19 @@ def insert_fertilizacion_service(form, cliente):
 
 
 
-def _agua(cur, form, medidas):
-    sistema = _catalogo(cur, "sistemas_riego", "cod_sistema_riego", form.get("sistema"))
+def _agua(cur, form, medidas, cliente, guardar_sistema):
+    campo = _codigo(form.get("campo"))
+    cur.execute("""SELECT cod_sistema_riego FROM explotaciones
+                   WHERE cod_campo=%s AND cod_cliente=%s""", (campo, cliente))
+    configurado = cur.fetchone()["cod_sistema_riego"]
+    sistema = _catalogo(cur, "sistemas_riego", "cod_sistema_riego", configurado or form.get("sistema"))
+    if guardar_sistema and not configurado:
+        # Primera actuación de riego en un campo sin sistema. No sobrescribir otra alta concurrente.
+        cur.execute("""UPDATE explotaciones SET cod_sistema_riego=%s
+                       WHERE cod_campo=%s AND cod_cliente=%s AND cod_sistema_riego IS NULL""",
+                    (sistema, campo, cliente))
+        if not cur.rowcount:
+            raise ValueError("El sistema de riego ha cambiado. Vuelve a abrir el campo.")
     agua = _numero(form.get("agua"), 3)
     if form.get("unidad") not in ("m³", "L"):
         raise ValueError("Elige litros o metros cúbicos")
@@ -247,7 +258,7 @@ def insert_riego_service(form, cliente):
     with get_db_connection() as conn, conn.cursor() as cur:
         actuacion, datos = _actuacion(cur, form, cliente, "RIEGO")
         if datos is not None:
-            _guardar_agua(cur, actuacion, *_agua(cur, form, _medidas(cur)))
+            _guardar_agua(cur, actuacion, *_agua(cur, form, _medidas(cur), cliente, True))
         return {"ok": True, "codActuacion": actuacion, "repetida": datos is None}
 
 
@@ -275,7 +286,7 @@ def _insertar(cur, form, cliente):
         return {"ok": True, "codActuacion": actuacion, "repetida": True}
     campo, inicio, fin, total = datos
     medidas = _medidas(cur) if not verde else {}
-    fertilizacion = _aplicacion(cur, form, actuacion, practicas, productos, medidas)
+    fertilizacion = _aplicacion(cur, form, actuacion, practicas, productos, medidas, cliente)
     for compra in sorted(compras):
         _producto(cur, compras[compra], fertilizacion, campo, cliente, inicio, fin, total, medidas)
     return {"ok": True, "codActuacion": actuacion, "codFertilizacion": fertilizacion,
